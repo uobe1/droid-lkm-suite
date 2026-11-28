@@ -81,8 +81,9 @@ devtmpfs 的修法不是"更小心地等", 而是改变所有权:
 ## inline hook origin 退役, 不释放
 
 inline hook 的 origin 块由 droid-hook 分配在 execmem 执行内存里 (execmem 符号对
-缺失时回退到 `module_alloc`), 内容是重定位后的
-原函数, 供 replacement 调用. 它不是模块 `.text`, 但它的执行仍依赖模块代码路径
+缺失时回退到 `module_alloc`); 适配层用 `set_memory_x` 把覆盖页标为可执行, 块在库
+拷贝期间保持可写. 内容是重定位后的原函数, 供 replacement 调用. 它不是模块
+`.text`, 但它的执行仍依赖模块代码路径
 
 `hook_uninstall()` 恢复入口并等一个 RCU 宽限期, 只能阻止新调用者, 无法证明没有 task
 已经进入 origin 块: 入口恢复的那一刻可能有 CPU 正停在块内, 或已 preempt 在块内.

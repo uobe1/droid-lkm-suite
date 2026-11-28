@@ -180,12 +180,15 @@ core 把 suite 现有原语适配给 droid-hook 的 `struct dh_backend`:
 | `text_write` / `ro_write` | `dnsk_patch_text()`, 固定 `flush_icache=true` |
 | `probe` / `icache_flush` | `dnsk_resolve_symbol()` / 已解析的 cache 刷新函数 |
 | `alloc` / `free` | `kmalloc()` / `kfree()` |
-| `alloc_exec` / `free_exec` | 经 kallsyms 解析的 execmem 执行内存分配器 (`module_alloc` 回退) / 退役不释放 |
+| `alloc_exec` / `free_exec` | execmem 分配器 (`module_alloc` 回退), 返回前用 `set_memory_x` 标记可执行, 块对库的拷贝保持可写 / 退役不释放 |
 | `tlb_flush` | 空操作; fixmap 写入不改变 PTE 映射 |
 | `quiesce_begin` / `quiesce_end` | 空操作; 原子窗口由每次 `text_write` 的 `stop_machine` 提供 |
 
-execmem 与 `module_alloc` 两对都没凑齐时, `alloc_exec` 保持 NULL, 需要 origin
-的安装因此 fail-closed
+CONFIG_STRICT_MODULE_RWX 下 execmem/`module_alloc` 分配到的页是 NX; 适配层在
+返回前用 `set_memory_x` 把覆盖页标为可执行, 失败时通过对应的 free 符号释放刚分配
+的块并返回 NULL, 不把不可执行内存交给库. execmem 与 `module_alloc` 两对都没凑齐,
+或解析不到 `set_memory_x` 时, `alloc_exec` 保持 NULL, 需要 origin 的安装因此
+fail-closed
 
 ## 自查清单
 

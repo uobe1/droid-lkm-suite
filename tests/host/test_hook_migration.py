@@ -66,9 +66,10 @@ class AdapterBackendTest(unittest.TestCase):
         text = ADAPTER.read_text()
         self.assertIn("dnsk_patch_text(addr, src, len, true)", text)
         self.assertIn("retired, never freed", text)
-        # Both allocator pairs are resolved; execmem is the preferred pair.
+        # Both allocator pairs and the exec transition are resolved; execmem
+        # is the preferred pair.
         for sym in ("execmem_alloc", "execmem_free",
-                    "module_alloc", "module_memfree"):
+                    "module_alloc", "module_memfree", "set_memory_x"):
             self.assertIn(f'dnsk_resolve_symbol("{sym}")', text)
         init = text[text.index("int dnsk_hooks_init(void)"):]
         execmem_pair = init.index(
@@ -82,12 +83,33 @@ class AdapterBackendTest(unittest.TestCase):
             "static __nocfi noinline void *dnsk_execmem_alloc(size_t size)")
         helper = text[helper_start:text.index("\n}\n", helper_start)]
         self.assertIn("dnsk_execmem_alloc_fn(DNSK_EXECMEM_MODULE_TEXT", helper)
+        # The fresh block is made executable over its page-rounded range.
+        mark_start = text.index("static int dnsk_mark_exec(void *p, size_t size)")
+        mark = text[mark_start:text.index("\n}\n", mark_start)]
+        self.assertIn("PAGE_ALIGN((unsigned long)p + size)", mark)
+        self.assertIn("dnsk_set_memory_x_fn(start, nr)", mark)
+        # On a failed exec transition the unpublished block is freed through
+        # the selected allocator's free symbol instead of being returned.
+        free_start = text.index("static void dnsk_free_exec_block(void *p)")
+        free_body = text[free_start:text.index("\n}\n", free_start)]
+        self.assertIn("dnsk_execmem_free_fn(p);", free_body)
+        self.assertIn("dnsk_module_free_fn(p);", free_body)
         alloc_start = text.index(
             "static void *dnsk_dh_alloc_exec(size_t size)")
         alloc = text[alloc_start:text.index("\n}\n", alloc_start)]
-        self.assertIn("return dnsk_execmem_alloc(size);", alloc)
+        self.assertIn("p = dnsk_execmem_alloc(size);", alloc)
         self.assertNotIn("dnsk_execmem_alloc_fn(", alloc)
-        # With neither pair complete, no executable allocator is published.
+        # The free sits inside the failed-transition block, which must return
+        # NULL, and nowhere else in the function (not on the success path).
+        fail_start = alloc.index("if (dnsk_mark_exec(p, size)) {")
+        fail_block = alloc[fail_start:alloc.index("\n\t}", fail_start)]
+        self.assertIn("dnsk_free_exec_block(p);", fail_block)
+        self.assertIn("return NULL;", fail_block)
+        self.assertEqual(alloc.count("dnsk_free_exec_block(p);"), 1)
+        # Without set_memory_x the allocator is not published at all.
+        self.assertIn(
+            "if (dnsk_exec_alloc != DNSK_EXEC_ALLOC_NONE && dnsk_set_memory_x_fn)",
+            init)
         self.assertIn("dnsk_dh_be.alloc_exec = NULL;", init)
         # tlb_flush and quiesce are non-NULL documented no-ops.
         self.assertIn("dnsk_dh_tlb_flush", text)

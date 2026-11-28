@@ -12,6 +12,7 @@
 
 #include <linux/errno.h>
 #include <linux/kernel.h>
+#include <linux/mm.h>
 #include <linux/module.h>
 #include <linux/mutex.h>
 #include <linux/rcupdate.h>
@@ -54,6 +55,7 @@ static void *(*dnsk_execmem_alloc_fn)(int type, size_t size);
 static void (*dnsk_execmem_free_fn)(void *ptr);
 static void *(*dnsk_module_alloc_fn)(unsigned long size);
 static void (*dnsk_module_free_fn)(void *addr);
+static int (*dnsk_set_memory_x_fn)(unsigned long addr, int numpages);
 static enum dnsk_exec_alloc_kind dnsk_exec_alloc;
 
 /*
@@ -150,16 +152,67 @@ static __nocfi noinline void *dnsk_execmem_alloc(size_t size)
 	return dnsk_execmem_alloc_fn(DNSK_EXECMEM_MODULE_TEXT, size);
 }
 
-static void *dnsk_dh_alloc_exec(size_t size)
+/*
+ * Under CONFIG_STRICT_MODULE_RWX both allocators return NX pages.  The
+ * library copies the relocated block into the returned range after
+ * alloc_exec returns and then jumps to it, so the range must be executable
+ * when it is handed back while remaining writable for that copy.
+ * set_memory_x() flips only the execute permission, so the two hold at once
+ * for the interval the backend controls.
+ */
+static int dnsk_mark_exec(void *p, size_t size)
+{
+	unsigned long start, end;
+	int nr;
+
+	if (!dnsk_set_memory_x_fn)
+		return -ENOENT;
+	if (!p || !size)
+		return -EINVAL;
+	start = (unsigned long)p & PAGE_MASK;
+	end = PAGE_ALIGN((unsigned long)p + size);
+	nr = (end - start) >> PAGE_SHIFT;
+	if (nr <= 0)
+		return -EINVAL;
+	return dnsk_set_memory_x_fn(start, nr);
+}
+
+static void dnsk_free_exec_block(void *p)
 {
 	switch (dnsk_exec_alloc) {
 	case DNSK_EXEC_ALLOC_EXECMEM:
-		return dnsk_execmem_alloc(size);
+		dnsk_execmem_free_fn(p);
+		break;
 	case DNSK_EXEC_ALLOC_MODULE:
-		return dnsk_module_alloc_fn((unsigned long)size);
+		dnsk_module_free_fn(p);
+		break;
+	default:
+		break;
+	}
+}
+
+static void *dnsk_dh_alloc_exec(size_t size)
+{
+	void *p;
+
+	switch (dnsk_exec_alloc) {
+	case DNSK_EXEC_ALLOC_EXECMEM:
+		p = dnsk_execmem_alloc(size);
+		break;
+	case DNSK_EXEC_ALLOC_MODULE:
+		p = dnsk_module_alloc_fn((unsigned long)size);
+		break;
 	default:
 		return NULL;
 	}
+	if (!p)
+		return NULL;
+	if (dnsk_mark_exec(p, size)) {
+		/* Never published: the fresh block is safe to return. */
+		dnsk_free_exec_block(p);
+		return NULL;
+	}
+	return p;
 }
 
 static const char *dnsk_exec_alloc_name(void)
@@ -336,13 +389,16 @@ int dnsk_hooks_init(void)
 	dnsk_execmem_free_fn = dnsk_resolve_symbol("execmem_free");
 	dnsk_module_alloc_fn = dnsk_resolve_symbol("module_alloc");
 	dnsk_module_free_fn = dnsk_resolve_symbol("module_memfree");
+	dnsk_set_memory_x_fn = dnsk_resolve_symbol("set_memory_x");
 
 	/*
 	 * 6.12 removed module_alloc() and provides the execmem pair in
 	 * kallsyms instead.  Use a complete execmem pair when present; keep a
 	 * complete module_alloc pair only as a fallback for kernels that still
-	 * provide it.  With neither pair complete, leave the backend without
-	 * an executable allocator.
+	 * provide it.  With neither pair complete there is no allocator, and
+	 * without set_memory_x() the allocated pages stay NX under
+	 * CONFIG_STRICT_MODULE_RWX, so leave the backend without an executable
+	 * allocator in either case.
 	 */
 	if (dnsk_execmem_alloc_fn && dnsk_execmem_free_fn)
 		dnsk_exec_alloc = DNSK_EXEC_ALLOC_EXECMEM;
@@ -351,13 +407,14 @@ int dnsk_hooks_init(void)
 	else
 		dnsk_exec_alloc = DNSK_EXEC_ALLOC_NONE;
 
-	if (dnsk_exec_alloc != DNSK_EXEC_ALLOC_NONE) {
+	if (dnsk_exec_alloc != DNSK_EXEC_ALLOC_NONE && dnsk_set_memory_x_fn) {
 		dnsk_dh_be.alloc_exec = dnsk_dh_alloc_exec;
 		dnsk_dh_be.free_exec = dnsk_dh_free_exec;
 	} else {
 		dnsk_dh_be.alloc_exec = NULL;
 		dnsk_dh_be.free_exec = NULL;
-		dnsk_warn("hooks: no complete execmem/module_alloc pair; call-through disabled\n");
+		dnsk_warn("hooks: exec_alloc=%s set_memory_x=%s; call-through origin disabled\n",
+			  dnsk_exec_alloc_name(), dnsk_set_memory_x_fn ? "on" : "off");
 	}
 
 	ret = dh_ctx_init(&dnsk_dh_ctx, &dnsk_dh_be, "dnsk_core");
@@ -366,8 +423,9 @@ int dnsk_hooks_init(void)
 		return -EINVAL;
 	}
 	dnsk_dh_ready = true;
-	dnsk_info("hooks: droid-hook backend ready (exec_alloc=%s origin=%s)\n",
-		  dnsk_exec_alloc_name(), dnsk_dh_be.alloc_exec ? "enabled" : "disabled");
+	dnsk_info("hooks: droid-hook backend ready (exec_alloc=%s set_memory_x=%s origin=%s)\n",
+		  dnsk_exec_alloc_name(), dnsk_set_memory_x_fn ? "on" : "off",
+		  dnsk_dh_be.alloc_exec ? "enabled" : "disabled");
 	return 0;
 }
 
