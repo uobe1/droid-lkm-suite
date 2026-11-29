@@ -40,7 +40,7 @@ dnsk_ns-y += \
 	vendor/userns/live-mount-setattr-original.o
 ccflags-y += -DCONFIG_USER_NS=1 -DDS_USERNS_LIVE=1
 ccflags-y += -include $(src)/vendor/userns/live-names.h
-ccflags-y += -I$(src)/vendor/userns/compat
+LINUXINCLUDE := -I$(src)/vendor/userns/compat $(LINUXINCLUDE)
 endif
 
 ccflags-y += -I$(src) -I$(src)/../../core/include
