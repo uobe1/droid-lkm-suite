@@ -201,12 +201,11 @@ static void __exit ds_port_exit(void)
 	 * into this module's text.  stop_machine() only covers the restore
 	 * instant and synchronize_rcu() only covers RCU readers, so a task
 	 * parked inside a blocking IPC syscall or the do_exit body would
-	 * otherwise be missed and would resume into unmapped text.
+	 * otherwise be missed and would resume into unmapped text.  The drain
+	 * blocks until the counter reaches zero; module_exit cannot veto
+	 * unload, so it never proceeds with a caller still in module text.
 	 */
-	ret = ds_ns_quiesce();
-	if (ret)
-		pr_err("quiesce failed: %d in-flight call(s)\n",
-		       atomic_read(&ds_ns_inflight));
+	ds_ns_quiesce();
 
 	dnsk_ns_core_unregister();
 	/* Clear the backfilled pointers while the hooks can still fail closed. */
@@ -215,13 +214,11 @@ static void __exit ds_port_exit(void)
 	if (ret)
 		pr_err("hook teardown failed: %d\n", ret);
 	/* No new module entry is possible past the restore (stop_machine made
-	 * the trampolines native), so this catches any hold-only caller -- a
+	 * the trampolines native), so this drains any hold-only caller -- a
 	 * do_exit / free_nsproxy / exec -- that started in the tiny window
 	 * between the quiesce wait and the restore.  Its counter now only
-	 * decreases. */
-	if (ds_ns_drain())
-		pr_err("post-restore drain: %d call(s) still in flight\n",
-		       atomic_read(&ds_ns_inflight));
+	 * decreases, and the drain blocks until it reaches zero. */
+	ds_ns_drain();
 	ds_ipc_backend_exit();
 	ds_ipc_flush();
 	ds_pid_exit();

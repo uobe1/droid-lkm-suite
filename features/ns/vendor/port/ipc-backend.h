@@ -36,10 +36,12 @@ bool ds_ns_enter(void);
 void ds_ns_leave(void);
 void ds_ns_hold(void);
 void ds_ns_unhold(void);
-int ds_ns_quiesce(void);
-/* Wait for the in-flight counter to read zero without (re)setting the flags;
- * used after the hooks are gone, when new entries are already impossible. */
-int ds_ns_drain(void);
+void ds_ns_quiesce(void);
+/* Block until the in-flight counter reads zero without (re)setting the flags;
+ * used after the hooks are gone, when new entries are already impossible.
+ * Never returns while a caller is still in module text: module_exit cannot
+ * veto unload, so the drain stays parked and logs each timeout period. */
+void ds_ns_drain(void);
 
 /*
  * Put the backend's initial IPC namespace into the kernel's own init_nsproxy

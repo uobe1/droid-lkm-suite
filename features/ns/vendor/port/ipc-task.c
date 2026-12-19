@@ -58,25 +58,25 @@ void ds_ns_unhold(void)
 		wake_up_all(&ds_ns_drain_wait);
 }
 
-int ds_ns_drain(void)
+void ds_ns_drain(void)
 {
-	long ret = wait_event_timeout(ds_ns_drain_wait,
-				      atomic_read(&ds_ns_inflight) == 0,
-				      msecs_to_jiffies(10000));
-	return ret ? 0 : -EBUSY;
+	while (atomic_read(&ds_ns_inflight) != 0) {
+		if (!wait_event_timeout(ds_ns_drain_wait,
+					atomic_read(&ds_ns_inflight) == 0,
+					msecs_to_jiffies(10000)))
+			pr_err("%d call(s) still in flight, still draining\n",
+			       atomic_read(&ds_ns_inflight));
+	}
 }
 
-int ds_ns_quiesce(void)
+void ds_ns_quiesce(void)
 {
-	int ret;
-
 	/* Block new entries at every gate before taking the grace period, so no
 	 * fresh caller can slip in between the flag and the drain wait. */
 	WRITE_ONCE(ds_ns_quiescing, true);
 	WRITE_ONCE(ds_ipc_quiescing, true);
 	synchronize_rcu();
-	ret = ds_ns_drain();
-	return ret;
+	ds_ns_drain();
 }
 
 struct ds_ipc_task *ds_ipc_task_find(struct task_struct *task)

@@ -12,7 +12,9 @@ Vendored Droidspaces-LKM 6.12 PID/IPC namespace implementation.
 - Unload uses two-phase quiesce plus in-flight references: `ds_port_exit` first
   quiesces (`ds_ns_quiesce()`: block every IPC/PID entry, take an RCU grace,
   then wait the `ds_ns_inflight` counter to zero) and only then restores the
-  hooks and frees code.  Every sleep-capable entry takes a `try_module_get()`
+  hooks and frees code.  The drain has no timeout escape: while callers remain
+  it logs the count periodically and keeps waiting, because `module_exit`
+  cannot veto unload.  Every sleep-capable entry takes a `try_module_get()`
   reference, so a bare `rmmod` answers `EAGAIN` while a caller is still inside
   module text -- `stop_machine()`/`synchronize_rcu()` alone cannot see a task
   parked in a blocking SYSVIPC/mqueue syscall or the `do_exit` body.  Leftover

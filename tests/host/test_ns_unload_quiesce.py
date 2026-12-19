@@ -14,11 +14,15 @@ Two layers are pinned here:
    every sleep-capable module entry holds an observable in-flight reference
    (and a module reference), so ``module_exit`` is provably entered only when
    ``inflight == 0``; quiesce blocks new entries, takes an RCU grace, then
-   waits for the counter to drain.
+   blocks until the counter drains.  The model also reproduces the old
+   fail-open drain (``wait_event_timeout`` returning ``-EBUSY`` and
+   ``ds_port_exit`` continuing to free text with callers still in flight),
+   which panics when those callers resume into freed text.
 2. Source guards on the C, so the model's premises cannot silently rot:
    the counter exists and is wired into the lifecycle + blocking-syscall
-   entries, ``ds_port_exit`` quiesces *before* it unhooks, and
-   ``ds_ipc_backend_exit`` no longer WARNs-and-tears-down on live task state.
+   entries, ``ds_port_exit`` quiesces *before* it unhooks, the drain loops
+   until zero with no timeout escape, and ``ds_ipc_backend_exit`` no longer
+   WARNs-and-tears-down on live task state.
 
 The model reproduces the historical failure (freeing while a caller is still
 in module text => panic) and proves the new order forbids it.  It is a model,
@@ -26,6 +30,7 @@ not kernel execution: only the QEMU/device differential can prove runtime
 behaviour, but this fails loudly if the ordering regresses.
 """
 
+import threading
 import unittest
 from pathlib import Path
 
@@ -51,64 +56,110 @@ CORE_HOOK_C = ROOT / "core" / "dnsk_hook_api.c"
 class Module:
     """Very small model of the parts of the module that matter here.
 
-    ``inflight`` mirrors ``ds_ns_inflight`` and the module refcount at once:
-    a nonzero value is what makes ``rmmod`` answer EAGAIN.  ``text_freed``
-    records the moment the module text is unmapped.
+    ``inflight`` mirrors ``ds_ns_inflight``.  ``module_refs`` mirrors the
+    ``try_module_get`` reference; a nonzero module refcount makes bare
+    ``rmmod`` answer EAGAIN.  ``text_freed`` records the moment the module
+    text is unmapped and ``inflight_at_free`` the counter at that instant.
     """
 
     def __init__(self):
         self.inflight = 0
+        self.module_refs = 0
         self.quiescing = False
         self.text_freed = False
         self.panicked = False
+        self.inflight_at_free = None
+        self.quiesce_started = threading.Event()
+        self._cv = threading.Condition()
 
     # --- entry side (ds_ns_enter / ds_ns_leave) -------------------------
     def enter(self):
         """Sleep-capable entry.  Refused once quiescing / module going."""
-        if self.quiescing:
-            return False
-        self.inflight += 1
-        # re-check after publish, exactly like ds_ns_enter's smp_mb window
-        if self.quiescing:
-            self.inflight -= 1
-            return False
-        return True
+        with self._cv:
+            if self.quiescing:
+                return False
+            self.module_refs += 1
+            self.inflight += 1
+            # re-check after publish, exactly like ds_ns_enter's smp_mb window
+            if self.quiescing:
+                self.inflight -= 1
+                self.module_refs -= 1
+                return False
+            return True
 
     def leave(self):
-        assert self.inflight > 0, "unbalanced ds_ns_leave"
-        self.inflight -= 1
+        with self._cv:
+            assert self.inflight > 0, "unbalanced ds_ns_leave"
+            assert self.module_refs > 0, "unbalanced module reference"
+            self.inflight -= 1
+            self.module_refs -= 1
+            if self.inflight == 0:
+                self._cv.notify_all()
+
+    def hold(self):
+        """ds_ns_hold(): hold-only path (do_exit/free_nsproxy/exec), no pin."""
+        with self._cv:
+            self.inflight += 1
+
+    def unhold(self):
+        with self._cv:
+            assert self.inflight > 0, "unbalanced ds_ns_unhold"
+            self.inflight -= 1
+            if self.inflight == 0:
+                self._cv.notify_all()
 
     # --- rmmod / module_exit -------------------------------------------
     def rmmod(self):
-        """delete_module(2): refuses while refcount != 0."""
-        if self.inflight != 0:
-            return "EAGAIN"
-        return "ok"
+        """delete_module(2): refuses while module refcount != 0."""
+        with self._cv:
+            if self.module_refs != 0:
+                return "EAGAIN"
+            return "ok"
 
     def module_exit(self, order):
-        """Run the exit path.  ``order`` is 'new' or 'old'."""
+        """Run the exit path.  ``order`` is 'new', 'old' or 'old_timeout'."""
         if order == "old":
             # historical bug: unhook + free first, quiesce/live accounting
             # only afterwards (ds_ipc_backend_exit's WARN-and-continue).
             self.unhook_and_free()
-            self.quiesce()
+            self.quiesce_fail_open()
+        elif order == "old_timeout":
+            # fail-open gate: ds_ns_drain() times out and returns -EBUSY;
+            # ds_port_exit() logs the error and keeps dismantling anyway.
+            assert self.quiesce_fail_open() == -16
+            self.unhook_and_free()
         else:
-            assert self.quiesce() == 0
+            self.quiesce()
             self.unhook_and_free()
 
+    def quiesce_fail_open(self):
+        """Old ds_ns_drain(): wait_event_timeout(10s) then return -EBUSY."""
+        with self._cv:
+            self.quiescing = True
+            if self.inflight != 0:
+                return -16  # -EBUSY after the timeout expired
+            return 0
+
     def quiesce(self):
-        self.quiescing = True
-        # synchronize_rcu() would be here; the model only needs the drain.
-        if self.inflight != 0:
-            return -16  # -EBUSY
-        return 0
+        """New ds_ns_quiesce()/ds_ns_drain(): block until inflight == 0.
+
+        module_exit cannot veto unload, so a nonzero counter simply parks
+        the exit path here instead of handing back a failure.
+        """
+        with self._cv:
+            self.quiescing = True
+            self.quiesce_started.set()
+            while self.inflight != 0:
+                self._cv.wait()
 
     def unhook_and_free(self):
-        if self.inflight != 0:
-            # a task still executing / parked in module text: its epilogue
-            # or its wake-up return lands in freed text -> IABT.
-            self.panicked = True
-        self.text_freed = True
+        with self._cv:
+            self.inflight_at_free = self.inflight
+            if self.inflight != 0:
+                # a task still executing / parked in module text: its epilogue
+                # or its wake-up return lands in freed text -> IABT.
+                self.panicked = True
+            self.text_freed = True
 
     # --- a caller parked inside module text ----------------------------
     def in_module_call(self):
@@ -120,6 +171,11 @@ class Module:
         if self.text_freed:
             self.panicked = True
         self.leave()
+
+    def holds_finishes(self):
+        if self.text_freed:
+            self.panicked = True
+        self.unhold()
 
 
 class UnloadProtocolModelTest(unittest.TestCase):
@@ -133,6 +189,23 @@ class UnloadProtocolModelTest(unittest.TestCase):
         m.finishes()
         self.assertTrue(m.panicked, "old order must model the panic")
 
+    def test_old_timeout_fail_open_panics_when_inflight_is_nonzero(self):
+        """Old ds_port_exit(): ds_ns_drain() -EBUSY is logged and ignored,
+        then hooks are uninstalled and module text freed with callers parked."""
+        m = Module()
+        for _ in range(12):
+            m.hold()                       # hold-only do_exit/free_nsproxy
+        self.assertEqual(m.rmmod(), "ok",
+                         "hold-only callers do not pin the module")
+        m.module_exit("old_timeout")
+        self.assertTrue(m.text_freed)
+        self.assertEqual(m.inflight_at_free, 12,
+                         "old fail-open freed text with callers in flight")
+        self.assertTrue(m.panicked, "timeout fail-open must model the panic")
+        for _ in range(12):
+            m.holds_finishes()
+        self.assertTrue(m.panicked)
+
     def test_new_order_waits_for_inflight_before_freeing(self):
         m = Module()
         m.in_module_call()
@@ -142,19 +215,56 @@ class UnloadProtocolModelTest(unittest.TestCase):
         self.assertEqual(m.rmmod(), "ok")
         m.module_exit("new")
         self.assertEqual(m.inflight, 0)
+        self.assertEqual(m.inflight_at_free, 0)
         self.assertFalse(m.panicked)
 
-    def test_quiesce_refuses_while_inflight_and_reaches_zero_after(self):
+    def test_new_drain_blocks_until_inflight_is_zero(self):
+        """New ds_ns_drain() loops wait_event_timeout until the counter is
+        zero; ds_port_exit() never frees text while inflight != 0."""
         m = Module()
         calls = [m.in_module_call() for _ in range(12)]  # the tasks=12 case
-        self.assertEqual(m.quiesce(), -16)  # -EBUSY, do not free yet
+        t = threading.Thread(target=m.module_exit, args=("new",),
+                             daemon=True)
+        t.start()
+        self.assertTrue(m.quiesce_started.wait(1.0),
+                        "exit never reached the drain wait")
+        t.join(0.05)
+        self.assertTrue(t.is_alive(),
+                        "unload must block while inflight != 0")
         self.assertFalse(m.text_freed)
-        for _ in calls:
+        self.assertEqual(m.inflight_at_free, None)
+        for call in calls[:-1]:
             m.finishes()
-        self.assertEqual(m.inflight, 0, "counter must be observable and zero")
-        self.assertEqual(m.quiesce(), 0)
-        m.unhook_and_free()
+            t.join(0.01)
+            self.assertTrue(t.is_alive(),
+                            "unload must keep blocking while inflight != 0")
+            self.assertFalse(m.text_freed,
+                             "text must not be freed with inflight != 0")
+        m.finishes()                       # last caller leaves: count hits 0
+        t.join(1.0)
+        self.assertFalse(t.is_alive(), "exit did not resume after drain")
+        self.assertTrue(m.text_freed)
+        self.assertEqual(m.inflight_at_free, 0,
+                         "text freed only after inflight reached zero")
         self.assertFalse(m.panicked)
+
+    def test_new_drain_keeps_blocking_on_repeated_timeouts(self):
+        """Hold-only callers entered after the hook restore cannot be
+        refused; the drain still waits until the last one drops the count."""
+        m = Module()
+        m.hold()
+        m.hold()
+        t = threading.Thread(target=m.quiesce, daemon=True)
+        t.start()
+        self.assertTrue(m.quiesce_started.wait(1.0))
+        m.holds_finishes()
+        t.join(0.05)
+        self.assertTrue(t.is_alive(),
+                        "one remaining caller must keep the drain parked")
+        m.holds_finishes()
+        t.join(1.0)
+        self.assertFalse(t.is_alive())
+        self.assertEqual(m.inflight, 0)
 
     def test_new_entry_during_quiesce_is_refused_not_counted(self):
         m = Module()
@@ -207,6 +317,31 @@ class UnloadSourceGuardTest(unittest.TestCase):
         self.assertIn("synchronize_rcu()", self.ipc_task)
         self.assertIn("wait_event_timeout", self.ipc_task)
         self.assertIn("atomic_read(&ds_ns_inflight) == 0", self.ipc_task)
+        body = self.ipc_task[self.ipc_task.index("void ds_ns_quiesce(void)"):]
+        self.assertLess(body.index("synchronize_rcu()"),
+                        body.index("ds_ns_drain()"),
+                        "quiesce must take the RCU grace before draining")
+
+    def test_drain_fails_closed_with_no_timeout_escape(self):
+        drain = self.ipc_task[self.ipc_task.index("void ds_ns_drain(void)"):
+                              self.ipc_task.index("void ds_ns_quiesce(void)")]
+        self.assertIn("while", drain, "drain must loop until inflight is zero")
+        self.assertIn("wait_event_timeout", drain)
+        self.assertIn("atomic_read(&ds_ns_inflight) == 0", drain)
+        self.assertIn("pr_err", drain,
+                      "a stuck drain must log each timeout period")
+        self.assertNotIn("-EBUSY", drain,
+                         "drain must not return a timeout failure")
+        self.assertNotIn("return", drain,
+                         "drain must not return while inflight != 0")
+        self.assertNotIn("-EBUSY", self.ipc_task,
+                         "no fail-open timeout branch may remain")
+        self.assertNotIn("int ds_ns_quiesce", self.ipc_task)
+        self.assertNotIn("int ds_ns_drain", self.ipc_task)
+        self.assertIn("void ds_ns_quiesce(void);", self.backend_h)
+        self.assertIn("void ds_ns_drain(void);", self.backend_h)
+        self.assertNotIn("int ds_ns_quiesce", self.backend_h)
+        self.assertNotIn("int ds_ns_drain", self.backend_h)
 
     def test_port_exit_quiesces_before_unhook(self):
         body = self.main[self.main.index("static void __exit ds_port_exit"):]
@@ -219,6 +354,15 @@ class UnloadSourceGuardTest(unittest.TestCase):
                         "IPCs teardown must follow the hook restore")
         # The old "warn and keep dismantling" gate must be gone.
         self.assertNotIn("unloading with live namespaces", self.main)
+
+    def test_port_exit_has_no_fail_open_branch(self):
+        body = self.main[self.main.index("static void __exit ds_port_exit"):]
+        self.assertNotIn("quiesce failed", body)
+        self.assertNotIn("post-restore drain", body)
+        self.assertNotIn("ret = ds_ns_quiesce()", body)
+        self.assertNotIn("if (ds_ns_drain())", body)
+        self.assertIn("ds_ns_quiesce();", body)
+        self.assertIn("ds_ns_drain();", body)
 
     def test_lifecycle_and_blocking_entries_are_instrumented(self):
         # fork/clone path
