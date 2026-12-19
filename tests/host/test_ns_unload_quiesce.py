@@ -233,7 +233,7 @@ class UnloadProtocolModelTest(unittest.TestCase):
                         "unload must block while inflight != 0")
         self.assertFalse(m.text_freed)
         self.assertEqual(m.inflight_at_free, None)
-        for call in calls[:-1]:
+        for _ in calls[:-1]:
             m.finishes()
             t.join(0.01)
             self.assertTrue(t.is_alive(),
