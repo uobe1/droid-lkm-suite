@@ -70,12 +70,26 @@ echo "DNSK_NS_REFCNT_IDLE=${idle_ref:-?}"
 # Window for every unload-safety judgement: nothing before this line counts.
 cursor=$("$BB" dmesg 2>/dev/null | "$BB" wc -l)
 
-# 4 children x 40s: plenty of overlap with the rmmod retry loop.
-/ns_hammer 4 40 &
+hammer_count() {
+	"$BB" ps 2>/dev/null |
+		"$BB" awk '/ns_hammer/ && !/awk/ { n++ } END { print n+0 }'
+}
+
+ns_param() {
+	"$BB" cat "/sys/module/dnsk_ns/parameters/$1" 2>/dev/null
+}
+
+# 4 children x 40s: plenty of overlap with the rmmod retry loop.  Capture the
+# helper's stdout because its START marker goes to stdout, not dmesg.
+/ns_hammer 4 40 > /tmp/hammer.log 2>&1 &
 hammer=$!
 sleep 2
-"$BB" dmesg 2>/dev/null | "$BB" grep -q 'DNSK_HAMMER_START' ||
+if "$BB" grep -q 'DNSK_HAMMER_START' /tmp/hammer.log; then
+	echo "DNSK_HAMMER_MARKER_OK"
+	"$BB" cat /tmp/hammer.log
+else
 	echo "DNSK_HAMMER_MARKER_MISSING"
+fi
 
 # rmmod dnsk_ns while the hammer runs.  EAGAIN/busy means an entry is in flight;
 # record it and retry.  Only a clean unload ends the loop.
@@ -98,12 +112,16 @@ while [ "$tries" -lt 60 ]; do
 	*busy*|*Busy*|*BUSY*|*temporarily*|*Temporarily*|*unavailable*|*Unavailable*)
 		eagains=$((eagains + 1))
 		refc=$("$BB" awk "\$1==\"dnsk_ns\"{print \$3}" /proc/modules 2>/dev/null)
-		hcount=$("$BB" ps 2>/dev/null | "$BB" grep -c ns_hammer)
-		echo "DNSK_UNLOAD_NS_EAGAIN try=$tries refcnt=${refc:-?} hammers=$hcount"
+		hcount=$(hammer_count)
+		pidl=$(ns_param pid_live)
+		ipcl=$(ns_param ipc_live)
+		ipct=$(ns_param ipc_tasks)
+		echo "DNSK_UNLOAD_NS_EAGAIN try=$tries refcnt=${refc:-?} hammers=$hcount pid_live=${pidl:-?} ipc_live=${ipcl:-?} ipc_tasks=${ipct:-?}"
 		# The hammer holds references for as long as it runs, so a retry can
 		# never win while it is alive.  Prove the block with a few EAGAINs,
-		# then stop the load and let the retry succeed on a drained module.
+		# then stop the whole load and let the retry succeed on a drained module.
 		if [ "$hammer_stopped" -eq 0 ] && [ "$eagains" -ge 8 ]; then
+			"$BB" killall ns_hammer 2>/dev/null
 			kill "$hammer" 2>/dev/null
 			wait "$hammer" 2>/dev/null
 			hammer_stopped=1
@@ -123,13 +141,17 @@ if [ "$ns_ok" -ne 1 ]; then
 	"$BB" killall ns_hammer 2>/dev/null
 	"$BB" sleep 3
 	refc=$("$BB" awk "\$1==\"dnsk_ns\"{print \$3}" /proc/modules 2>/dev/null)
-	hcount=$("$BB" ps 2>/dev/null | "$BB" grep -c ns_hammer)
-	echo "DNSK_NS_REFCNT_FINAL=${refc:-?} hammers=$hcount eagain=$eagains hammer_stopped=$hammer_stopped"
+	hcount=$(hammer_count)
+	pidl=$(ns_param pid_live)
+	ipcl=$(ns_param ipc_live)
+	ipct=$(ns_param ipc_tasks)
+	echo "DNSK_NS_REFCNT_FINAL=${refc:-?} hammers=$hcount eagain=$eagains hammer_stopped=$hammer_stopped pid_live=${pidl:-?} ipc_live=${ipcl:-?} ipc_tasks=${ipct:-?}"
 	fail "ns_never_unloaded refcnt=${refc:-?}"
 fi
 
 # Ensure the load is stopped even if the loop won before the threshold.
 if [ "$hammer_stopped" -eq 0 ]; then
+	"$BB" killall ns_hammer 2>/dev/null
 	kill "$hammer" 2>/dev/null
 	wait "$hammer" 2>/dev/null
 	echo "DNSK_HAMMER_STOPPED"
