@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 #define pr_fmt(fmt) "droidspaces_ns: " fmt
 #include <linux/module.h>
+#include <linux/delay.h>
 #include <linux/utsname.h>
 #include <linux/of.h>
 #include "core.h"
@@ -210,9 +211,10 @@ static void __exit ds_port_exit(void)
 	dnsk_ns_core_unregister();
 	/* Clear the backfilled pointers while the hooks can still fail closed. */
 	ds_ipc_backfill_restore();
-	ret = ds_hooks_uninstall();
-	if (ret)
-		pr_err("hook teardown failed: %d\n", ret);
+	while ((ret = ds_hooks_uninstall()) != 0) {
+		pr_err("hook teardown failed: %d, retrying\n", ret);
+		msleep(1000);
+	}
 	/* No new module entry is possible past the restore (stop_machine made
 	 * the trampolines native), so this drains any hold-only caller -- a
 	 * do_exit / free_nsproxy / exec -- that started in the tiny window

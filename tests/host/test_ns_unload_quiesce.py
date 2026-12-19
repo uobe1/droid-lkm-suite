@@ -364,6 +364,16 @@ class UnloadSourceGuardTest(unittest.TestCase):
         self.assertIn("ds_ns_quiesce();", body)
         self.assertIn("ds_ns_drain();", body)
 
+    def test_port_exit_retries_hook_teardown_failure(self):
+        body = self.main[self.main.index("static void __exit ds_port_exit"):]
+        self.assertIn("while ((ret = ds_hooks_uninstall()) != 0)", body,
+                      "hook restore failure must not continue to free text")
+        self.assertNotIn("hook teardown failed: %d\\n\", ret);",
+                         body,
+                         "log-and-continue on hook teardown failure is fail-open")
+        self.assertIn("msleep(", body,
+                      "retry must not spin without scheduling")
+
     def test_lifecycle_and_blocking_entries_are_instrumented(self):
         # fork/clone path
         fork = FORK_C.read_text()
