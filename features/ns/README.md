@@ -19,12 +19,13 @@ Vendored Droidspaces-LKM 6.12 PID/IPC namespace implementation.
   module text -- `stop_machine()`/`synchronize_rcu()` alone cannot see a task
   parked in a blocking SYSVIPC/mqueue syscall or the `do_exit` body.  Leftover
   per-task IPC state is inert heap and is reported, not WARNed, on unload.
-- **Unload completion (E5) is not yet proven.** A device `rmmod dnsk_ns`
-  panicked; the QEMU concurrent gate
-  shows `EAGAIN x60` with no WARN/Oops/panic, but the refcount
-  does not converge after the load stops.  Whether that is benign self-blocking
-  or a leaked `try_module_get` is still undecided, so do not claim that unload
-  restores stock behaviour.
+- **Unload completion (E5) is proven in QEMU, not on the device.** The
+  concurrent gate keeps ns entry points busy, gets `EAGAIN` while callers are
+  in flight, then unloads `dnsk_ns` and every other module with no
+  WARN/Oops/panic once the load stops. The module refcount left after the load
+  stops is the deferred free of the last PID namespace; it reaches zero and
+  the unload proceeds. A device `rmmod dnsk_ns` panicked earlier, and the
+  device rerun is still pending, so do not claim device-verified unload.
 
 Pre-existing tasks and pidfd setns: with `CONFIG_SYSVIPC=n` the kernel's
 `init_nsproxy.ipc_ns` is NULL by construction (its initializer is guarded by
