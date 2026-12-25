@@ -158,6 +158,18 @@ if [ "$hammer_stopped" -eq 0 ]; then
 fi
 
 for m in tmpfsx cgpids ipset netfilter devtmpfs core; do
+	if [ "$m" = "cgpids" ]; then
+		if [ -w /sys/module/dnsk_cgpids/parameters/quiesce ]; then
+			if printf '1\n' > /sys/module/dnsk_cgpids/parameters/quiesce 2>/tmp/quiesce.err; then
+				echo "DNSK_CGPIDS_QUIESCED"
+			else
+				"$BB" cat /tmp/quiesce.err
+				fail cgpids_quiesce_refused
+			fi
+		else
+			fail cgpids_quiesce_missing
+		fi
+	fi
 	out=$("$BB" rmmod "dnsk_$m" 2>&1)
 	rc=$?
 	[ "$rc" -eq 0 ] || fail "unload_${m}_rc=$rc err=$out"
