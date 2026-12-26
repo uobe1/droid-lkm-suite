@@ -127,19 +127,21 @@ trampoline 提供在途门控
 
 `dnsk_ns` 因此不靠固定 sleep, 而靠一个可观测的**在途计数**:
 
-1. `vendor/ns-guard.h` 的 `DS_GUARD_RETURN(fail)`/`DS_GUARD_VOID()` 在入口调用
-   `ds_ns_enter()`: 取 `try_module_get` 并 `atomic_inc(&ds_ns_inflight)`, 编译器
-   cleanup 属性保证所有返回路径都执行 `ds_ns_leave()`. 有在途调用时模块 refcount
-   > 0, 裸 `rmmod` 直接 `EAGAIN`, 不可能进入 `module_exit()`; 开始 quiesce 后新入口
-   被拒绝并返回调用方给定的 fail-closed 值;
+1. `vendor/ns-guard.h` 的 `DS_GUARD_RETURN(fail)` 在入口调用 `ds_ns_enter()`:
+   取 `try_module_get` 并 `atomic_inc(&ds_ns_inflight)`, 编译器 cleanup 属性保证所有
+   返回路径都执行 `ds_ns_leave()`. 有在途调用时模块 refcount > 0, 裸 `rmmod`
+   直接 `EAGAIN`, 不可能进入 `module_exit()`; 开始 quiesce 后新入口被拒绝并返回
+   调用方给定的 fail-closed 值. 旧式成对 `ds_ns_enter()/ds_ns_leave()` 仍保留在
+   既有替换体中;
 2. 必须执行、不能拒绝的路径使用 `DS_GUARD_HOLD()`(或旧式的成对
    `ds_ns_hold()/ds_ns_unhold()`): 只计数不拒绝也不取模块引用, 覆盖 RCU/workqueue
    回调、refcount 与 namespace 释放、`do_exit`、`exec_task_namespaces`、强制
    scheduler/exec 状态更新, 以及纯 idmapping/capability/ownership/limit 检查;
-3. 所有安装的 hook 替换体都纳入同一守卫: `hooks[]` 的 inline hook、`ipc_syscalls[]`
-   的 syscall 槽、`callback_hooks` 与 `proc_hooks` 的 `/proc/*/ns` 操作. 新增一项
-   而没有守卫时, `tests/host/test_ns_hook_unload_guards.py` 会解析 `hooks.c` 与
-   vendored 函数体并失败 (只有带非空理由的显式豁免清单才允许放行);
+3. `hooks.c` 每个安装表与模块提供的命名空间回调都纳入同一守卫: `hooks[]` 的 inline
+   hook、`ipc_syscalls[]` 的 syscall 槽、`callback_hooks`、`proc_hooks` 的
+   `/proc/*/ns` 目录操作, 以及 `/proc/*/ns` link 与 `proc_ns_operations` 回调.
+   新增一项而没有守卫时, `tests/host/test_ns_hook_unload_guards.py` 会解析
+   `hooks.c` 与 vendored 函数体并失败 (只有带非空理由的显式豁免清单才允许放行);
 4. `ds_ns_quiesce()`: 置 `ds_ns_quiescing` 挡住所有可拒绝入口 → `synchronize_rcu()`
    → `wait_event_timeout` 等 `ds_ns_inflight` 归零; 只有它为 0 才 `ds_hooks_uninstall()`
    逆序还原并随后 `rcu_barrier()`/`flush_work()`. 还原后所有入口已是内核原生,
@@ -150,10 +152,10 @@ trampoline 提供在途门控
 这套顺序由 `tests/host/test_ns_unload_quiesce.py` 与
 `tests/host/test_ns_hook_unload_guards.py` 守卫: 前者建模并发 fork/clone 下
 `rmmod` 必须等计数归零, 并断言 `ds_ns_quiesce` 先于 `ds_hooks_uninstall`、计数入口
-确实插桩、残留 per-task 状态只报数不告警; 后者清点 `hooks.c` 安装的每个替换体并
-要求共享守卫或带理由豁免, 新增无守卫 hook 会失败. QEMU 的并发卸载门控同时运行
-unshare/fork、unix stream/datagram 与 netlink socket、tmpfs mount/umount、`/proc`
-stat/ns 读取以及 FUSE open/stat/access/chmod/readdir 负载.
+确实插桩、残留 per-task 状态只报数不告警. 后者清点 `hooks.c` 安装的每个替换体与
+命名空间回调并要求共享守卫或带理由豁免, 新增无守卫 hook 会失败. QEMU 的并发卸载
+门控同时运行 unshare/fork、unix stream/datagram 与 netlink socket、tmpfs
+mount/umount、`/proc` stat/ns 读取以及 FUSE open/stat/access/chmod/readdir 负载.
 
 ## 新增模块的卸载检查清单
 

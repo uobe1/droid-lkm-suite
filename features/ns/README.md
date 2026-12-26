@@ -14,21 +14,23 @@ Vendored Droidspaces-LKM 6.12 PID/IPC namespace implementation.
   then wait the `ds_ns_inflight` counter to zero) and only then restores the
   hooks and frees code.  The drain has no timeout escape: while callers remain
   it logs the count periodically and keeps waiting, because `module_exit`
-  cannot veto unload.  Every installed hook replacement (inline hooks, syscall
-  slots, callbacks, and the `/proc/*/ns` operations) enters the shared
-  accounting through the cleanup macros in `vendor/ns-guard.h` (or the paired
-  legacy `ds_ns_enter`/`ds_ns_leave` or `ds_ns_hold`/`ds_ns_unhold` calls):
-  `DS_GUARD_RETURN`/`DS_GUARD_VOID` take a `try_module_get()` reference and
-  fail closed once quiesce starts, while `DS_GUARD_HOLD` tracks paths that must
-  run to completion (RCU/workqueue callbacks, refcount/namespace release, exec
-  updates, and pure idmapping/capability/ownership/limit checks).  A bare
-  `rmmod` therefore answers `EAGAIN` while any guarded caller is still inside
-  module text -- `stop_machine()`/`synchronize_rcu()` alone cannot see a task
-  parked in a blocking socket receive, overlay/mount path, or `do_exit` body.
-  `tests/host/test_ns_hook_unload_guards.py` enumerates every installed
-  replacement in `port/hooks.c` and fails if a new entry lacks a guard or an
-  explicit exemption rationale.  Leftover per-task IPC state is inert heap and
-  is reported, not WARNed, on unload.
+  cannot veto unload.  Every installed replacement in `port/hooks.c` (inline
+  hooks, syscall slots, callbacks, and the `/proc/*/ns` directory operations),
+  plus the module-owned `/proc/*/ns` link and `proc_ns_operations` callbacks,
+  enters the shared accounting through the cleanup macros in
+  `vendor/ns-guard.h` (or the paired legacy `ds_ns_enter`/`ds_ns_leave` or
+  `ds_ns_hold`/`ds_ns_unhold` calls): `DS_GUARD_RETURN` takes a
+  `try_module_get()` reference and fails closed once quiesce starts, while
+  `DS_GUARD_HOLD` tracks paths that must run to completion (RCU/workqueue
+  callbacks, refcount/namespace release, exec updates, and pure
+  idmapping/capability/ownership/limit checks).  A bare `rmmod` therefore
+  answers `EAGAIN` while any guarded caller is still inside module text --
+  `stop_machine()`/`synchronize_rcu()` alone cannot see a task parked in a
+  blocking socket receive, overlay/mount path, or `do_exit` body.
+  `tests/host/test_ns_hook_unload_guards.py` enumerates those hook tables and
+  callbacks and fails if a new entry lacks a guard or an explicit exemption
+  rationale.  Leftover per-task IPC state is inert heap and is reported, not
+  WARNed, on unload.
 - **Unload completion (E5) is proven in QEMU, not on the device.** The
   concurrent gate keeps representative guarded families busy (unshare/fork,
   unix stream/datagram and netlink sockets, tmpfs mount/umount, `/proc` stat

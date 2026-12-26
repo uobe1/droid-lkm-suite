@@ -28,8 +28,9 @@ extern bool ds_ipc_quiescing;
  *
  * Pair every successful ds_ns_enter() with ds_ns_leave().  ds_ns_hold()/
  * ds_ns_unhold() are for paths that must always run (exit, namespace free,
- * exec, pure helpers): they track but never refuse.  Hook replacements enter
- * through the ns-guard.h cleanup macros so no return path can leak a count.
+ * exec, pure helpers): they track but never refuse.  New hook replacements
+ * enter through the ns-guard.h cleanup macros; existing paired callers keep
+ * their manual accounting.
  */
 extern atomic_t ds_ns_inflight;
 extern bool ds_ns_quiescing;

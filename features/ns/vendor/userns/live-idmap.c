@@ -144,7 +144,7 @@ long ds_userns_mount_setattr(const struct pt_regs *regs)
 
 struct mnt_idmap *ds_userns_alloc_mnt_idmap(struct user_namespace *userns)
 {
-	DS_GUARD_RETURN(ERR_PTR(-EAGAIN));
+	DS_GUARD_RETURN(NULL);
 	struct user_namespace *pending = ds_idmap_peek();
 
 	/*

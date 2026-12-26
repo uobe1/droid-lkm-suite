@@ -11,7 +11,7 @@
  * replacement can be preempted, sleep, or block inside module text, so every
  * installed replacement must be observable by the unload protocol:
  *
- *   DS_GUARD_RETURN(fail) / DS_GUARD_VOID()
+ *   DS_GUARD_RETURN(fail)
  *       Take a module reference and bump ds_ns_inflight.  Once quiesce or
  *       module teardown starts the entry is refused and returns the caller's
  *       fail-closed value without executing the body.  The matching leave
@@ -39,20 +39,10 @@ static inline void ds_ns_guard_exit(struct ds_ns_guard *guard)
 		ds_ns_leave();
 }
 
-struct ds_ns_hold_guard {
-	bool active;
-};
-
-static inline bool ds_ns_hold_enter(void)
+static inline void ds_ns_hold_exit(bool *active)
 {
-	ds_ns_hold();
-	return true;
-}
-
-static inline void ds_ns_hold_exit(struct ds_ns_hold_guard *guard)
-{
-	if (guard->active)
-		ds_ns_unhold();
+	(void)active;
+	ds_ns_unhold();
 }
 
 #define DS_GUARD_RETURN(fail) \
@@ -63,12 +53,9 @@ static inline void ds_ns_hold_exit(struct ds_ns_hold_guard *guard)
 	if (!__ds_ns_guard.active) \
 		return fail
 
-#define DS_GUARD_VOID() DS_GUARD_RETURN((void)0)
-
 #define DS_GUARD_HOLD() \
-	struct ds_ns_hold_guard __ds_ns_hold \
-		__attribute__((__cleanup__(ds_ns_hold_exit))) = { \
-			.active = ds_ns_hold_enter(), \
-		}
+	bool __ds_ns_hold \
+		__attribute__((__cleanup__(ds_ns_hold_exit))) = \
+			(ds_ns_hold(), true)
 
 #endif

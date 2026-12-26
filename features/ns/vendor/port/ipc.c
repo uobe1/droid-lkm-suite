@@ -20,6 +20,7 @@
 #include <linux/module.h>
 #include <linux/sched/signal.h>
 #include <linux/err.h>
+#include "ns-guard.h"
 #include "ipc-util.h"
 #include "port.h"
 #include "core.h"
@@ -248,6 +249,7 @@ static inline struct ipc_namespace *to_ipc_ns(struct ns_common *ns)
 
 static struct ns_common *ipcns_get(struct task_struct *task)
 {
+	DS_GUARD_RETURN(NULL);
 	struct ipc_namespace *ns = NULL;
 	struct nsproxy *nsproxy;
 
@@ -262,11 +264,13 @@ static struct ns_common *ipcns_get(struct task_struct *task)
 
 static void ipcns_put(struct ns_common *ns)
 {
+	DS_GUARD_HOLD();
 	return put_ipc_ns(to_ipc_ns(ns));
 }
 
 static int ipcns_install(struct nsset *nsset, struct ns_common *new)
 {
+	DS_GUARD_RETURN(-EAGAIN);
 	struct nsproxy *nsproxy = nsset->nsproxy;
 	struct ipc_namespace *ns = to_ipc_ns(new);
 	if (READ_ONCE(ds_ipc_quiescing))
@@ -282,6 +286,7 @@ static int ipcns_install(struct nsset *nsset, struct ns_common *new)
 
 static struct user_namespace *ipcns_owner(struct ns_common *ns)
 {
+	DS_GUARD_HOLD();
 	return to_ipc_ns(ns)->user_ns;
 }
 

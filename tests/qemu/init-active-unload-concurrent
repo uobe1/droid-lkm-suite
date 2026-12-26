@@ -96,7 +96,7 @@ check_fuse_hammer() {
 		"$BB" cat /tmp/fuse_hammer.log
 		fail fuse_hammer_failed
 	fi
-	if ! "$BB" grep -q 'DNSK_FUSE_HAMMER_DONE' /tmp/fuse_hammer.log 2>/dev/null; then
+	if ! "$BB" grep -Eq 'DNSK_FUSE_HAMMER_DONE loops=[1-9][0-9]*' /tmp/fuse_hammer.log 2>/dev/null; then
 		"$BB" cat /tmp/fuse_hammer.log
 		fail fuse_hammer_not_clean
 	fi
@@ -112,6 +112,12 @@ check_hammer() {
 		"$BB" cat /tmp/hammer.log
 		fail hammer_not_clean
 	fi
+	for k in 0 1 2 3 4 5 6 7; do
+		if ! "$BB" grep -Eq "^DNSK_HAMMER_CHILD_LOOPS=[1-9][0-9]* kind=$k\$" /tmp/hammer.log 2>/dev/null; then
+			"$BB" cat /tmp/hammer.log
+			fail "hammer_family_${k}_no_loops"
+		fi
+	done
 	echo "DNSK_HAMMER_OK"
 }
 
@@ -146,6 +152,8 @@ else
 	"$BB" cat /tmp/fuse_hammer.log 2>/dev/null
 	fail fuse_hammer_not_ready
 fi
+# Let every worker execute at least one loop before rmmod starts.
+"$BB" sleep 1
 
 # rmmod dnsk_ns while the hammer runs.  EAGAIN/busy means an entry is in flight;
 # record it and retry.  Only a clean unload ends the loop.

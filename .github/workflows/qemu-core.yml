@@ -977,8 +977,9 @@ jobs:
           name: qemu-bus-log
           path: qemu.log
 
-  # Concurrent-unload gate: keep ns entry points busy (ns_hammer) while the
-  # module is removed, which is the condition that crashed the real device.
+  # Concurrent-unload gate: keep ns entry points busy (ns_hammer and
+  # fuse_test --hammer) while the module is removed, the condition that crashed
+  # the real device.
   unloadc:
     if: ${{ inputs.mode == 'active-unload-concurrent' }}
     runs-on: ubuntu-latest

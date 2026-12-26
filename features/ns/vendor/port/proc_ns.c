@@ -44,6 +44,7 @@ static const char *proc_ns_get_link(struct dentry *dentry,
 				    struct inode *inode,
 				    struct delayed_call *done)
 {
+	DS_GUARD_RETURN(ERR_PTR(-EAGAIN));
 	const struct proc_ns_operations *ns_ops = PROC_I(inode)->ns_ops;
 	struct task_struct *task;
 	struct path ns_path;
@@ -71,6 +72,7 @@ out:
 
 static int proc_ns_readlink(struct dentry *dentry, char __user *buffer, int buflen)
 {
+	DS_GUARD_RETURN(-EAGAIN);
 	struct inode *inode = d_inode(dentry);
 	const struct proc_ns_operations *ns_ops = PROC_I(inode)->ns_ops;
 	struct task_struct *task;
@@ -99,6 +101,7 @@ static const struct inode_operations proc_ns_link_inode_operations = {
 static struct dentry *proc_ns_instantiate(struct dentry *dentry,
 	struct task_struct *task, const void *ptr)
 {
+	DS_GUARD_HOLD();
 	const struct proc_ns_operations *ns_ops = ptr;
 	struct inode *inode;
 	struct proc_inode *ei;

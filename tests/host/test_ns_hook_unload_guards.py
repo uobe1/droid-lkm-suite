@@ -4,15 +4,15 @@
 The unload protocol in ``test_ns_unload_quiesce`` relies on ``ds_ns_inflight``
 and the module reference taken by ``ds_ns_enter()``.  A hook replacement that
 bypasses that accounting can execute or sleep in module text while
-``rmmod dnsk_ns`` tears the module down; issue #2 reproduced that on
-``unix_stream_read_generic`` and issue #3 requires the whole installed surface
-to be covered.
+``rmmod dnsk_ns`` tears the module down; a missing guard was reproduced on
+``unix_stream_read_generic``, and the whole installed replacement surface
+must be covered.
 
 This test parses the actual hook tables in ``features/ns/vendor/port/hooks.c``
 (``hooks[]``, ``ipc_syscalls[]``, callback replacements and ``proc_hooks``) and
 checks every replacement body in the vendored C sources.  A replacement must
 either use ``ns-guard.h``'s cleanup macros (``DS_GUARD_RETURN``/
-``DS_GUARD_VOID``/``DS_GUARD_HOLD``) or the legacy paired ``ds_ns_enter``/
+``DS_GUARD_HOLD``) or the legacy paired ``ds_ns_enter``/
 ``ds_ns_leave`` or ``ds_ns_hold``/``ds_ns_unhold`` accounting.  Entries on an
 explicit exemption list are allowed only with a non-empty rationale.  Adding a
 new unguarded entry fails the audit; the synthetic tests below prove it.
@@ -34,9 +34,9 @@ GUARD_H = VENDOR / "ns-guard.h"
 EXEMPT = {}
 
 DS_GUARD_MACRO_RE = re.compile(
-    r"^\s*(DS_GUARD_RETURN|DS_GUARD_VOID|DS_GUARD_HOLD)\s*\("
+    r"^\s*(DS_GUARD_RETURN|DS_GUARD_HOLD)\s*\("
 )
-DS_ANY_MACRO_RE = re.compile(r"\bDS_GUARD_(?:RETURN|VOID|HOLD)\s*\(")
+DS_ANY_MACRO_RE = re.compile(r"\bDS_GUARD_(?:RETURN|HOLD)\s*\(")
 LEGACY_ENTER_RE = re.compile(r"\bds_ns_enter\s*\(")
 LEGACY_LEAVE_RE = re.compile(r"\bds_ns_leave\s*\(")
 LEGACY_HOLD_RE = re.compile(r"\bds_ns_hold\s*\(")
@@ -112,6 +112,51 @@ def _body_at(text, brace_idx):
     if close < 0:
         return None
     return text[brace_idx:close + 1]
+
+
+def _strip_code_noise(text):
+    """Blank out comments and string/char literals for guard-token matching."""
+    out = []
+    i = 0
+    state = "code"
+    while i < len(text):
+        c = text[i]
+        n = text[i + 1] if i + 1 < len(text) else ""
+        if state == "code":
+            if c == "/" and n == "/":
+                state = "line"
+                out.append(" ")
+                i += 2
+                continue
+            if c == "/" and n == "*":
+                state = "block"
+                out.append(" ")
+                i += 2
+                continue
+            if c in ('"', "'"):
+                state = "string" if c == '"' else "char"
+                out.append(" ")
+                i += 1
+                continue
+            out.append(c)
+        elif state == "line":
+            if c == "\n":
+                state = "code"
+                out.append(c)
+        elif state == "block":
+            if c == "*" and n == "/":
+                state = "code"
+                i += 2
+                continue
+        else:
+            quote = '"' if state == "string" else "'"
+            if c == "\\":
+                i += 2
+                continue
+            if c == quote:
+                state = "code"
+        i += 1
+    return "".join(out)
 
 
 def _build_alias_map(files):
@@ -285,19 +330,74 @@ def parse_hook_entries(hooks_src, files, aliases=None):
     return entries
 
 
+def parse_auxiliary_entries(files):
+    """Module callbacks installed through namespace-operation structs."""
+    entries = []
+    fields = ("get", "put", "install", "owner", "get_parent")
+    for path, text in files.items():
+        if not path.endswith(".c"):
+            continue
+        for m in re.finditer(
+            r"\bconst\s+struct\s+proc_ns_operations\s+([A-Za-z_]\w*)\s*=\s*\{",
+            text,
+        ):
+            brace = text.find("{", m.start())
+            block = _body_at(text, brace)
+            if not block:
+                continue
+            for field in fields:
+                fm = re.search(r"\." + field + r"\s*=\s*([A-Za-z_]\w*)", block)
+                if fm:
+                    entries.append({
+                        "kind": "ns_op",
+                        "name": m.group(1) + "." + field,
+                        "target": fm.group(1),
+                        "locator": m.group(1) + "." + field,
+                    })
+        m = re.search(
+            r"static\s+const\s+struct\s+inode_operations\s+"
+            r"proc_ns_link_inode_operations\s*=\s*\{",
+            text,
+        )
+        if m:
+            brace = text.find("{", m.start())
+            block = _body_at(text, brace)
+            if block:
+                for field in ("get_link", "readlink"):
+                    fm = re.search(
+                        r"\." + field + r"\s*=\s*([A-Za-z_]\w*)", block
+                    )
+                    if fm:
+                        entries.append({
+                            "kind": "proc_callback",
+                            "name": "proc_ns_link." + field,
+                            "target": fm.group(1),
+                            "locator": "proc_ns_link." + field,
+                        })
+        if "proc_ns_instantiate" in text:
+            entries.append({
+                "kind": "proc_callback",
+                "name": "proc_ns_instantiate",
+                "target": "proc_ns_instantiate",
+                "locator": "proc_ns_instantiate",
+            })
+    return entries
+
+
 def guard_kind(body):
     """Classify the entry guard used by a function body, or ``None``."""
     if body is None:
         return None
-    inner = body[1:]  # drop the opening brace
+    code = _strip_code_noise(body)
+    inner = code[1:]  # drop the opening brace
     m = DS_GUARD_MACRO_RE.match(inner)
     if m:
         return "macro:" + m.group(1)
-    if DS_ANY_MACRO_RE.search(body):
+    if DS_ANY_MACRO_RE.search(code):
         return "macro-not-at-entry"
-    if (LEGACY_ENTER_RE.search(body) and LEGACY_LEAVE_RE.search(body)):
+    if (LEGACY_ENTER_RE.search(code) and LEGACY_LEAVE_RE.search(code)):
         return "legacy:enter/leave"
-    if (LEGACY_HOLD_RE.search(body) and LEGACY_UNHOLD_RE.search(body)):
+    if (LEGACY_HOLD_RE.search(code) and LEGACY_UNHOLD_RE.search(code)):
         return "legacy:hold/unhold"
     return None
 
@@ -321,6 +421,7 @@ def audit_hooks(hooks_src, files, exempt=None):
     exempt = exempt or {}
     aliases = _build_alias_map(files)
     entries = parse_hook_entries(hooks_src, files, aliases)
+    entries.extend(parse_auxiliary_entries(files))
     findings = []
     guarded = {}
     exempted = {}
@@ -410,10 +511,12 @@ class HookGuardAuditTest(unittest.TestCase):
         self.assertGreater(kinds.get("syscall", 0), 30)
         self.assertGreaterEqual(kinds.get("callback", 0), 3)
         self.assertGreaterEqual(kinds.get("proc_hook", 0), 2)
+        self.assertGreaterEqual(kinds.get("ns_op", 0), 15)
+        self.assertGreaterEqual(kinds.get("proc_callback", 0), 3)
 
     def test_representative_families_are_guarded(self):
         expected = {
-            # socket receive/send paths reproduced by issue #2
+            # socket receive/send paths that previously had a guard gap
             "ds_userns_unix_dgram_recvmsg_entry",
             "ds_userns_unix_dgram_recvmsg",
             "ds_userns_unix_stream_read_generic",
@@ -467,6 +570,28 @@ class HookGuardAuditTest(unittest.TestCase):
             "ds_userns_tid_readdir",
             "proc_ns_dir_readdir",
             "proc_ns_dir_lookup",
+            "proc_ns_get_link",
+            "proc_ns_readlink",
+            "proc_ns_instantiate",
+            "pidns_get",
+            "pidns_put",
+            "pidns_install",
+            "pidns_get_parent",
+            "pidns_for_children_get",
+            "pidns_owner",
+            "ipcns_get",
+            "ipcns_put",
+            "ipcns_install",
+            "ipcns_owner",
+            "utsns_get",
+            "utsns_put",
+            "utsns_install",
+            "utsns_owner",
+            "userns_get",
+            "userns_put",
+            "userns_install",
+            "userns_owner",
+            "ns_get_owner",
             # credentials, ucounts, namespaces
             "ds_userns_copy_creds",
             "ds_userns_prepare_creds",
@@ -510,7 +635,6 @@ class HookGuardAuditTest(unittest.TestCase):
         header = GUARD_H.read_text()
         for token in (
             "DS_GUARD_RETURN",
-            "DS_GUARD_VOID",
             "DS_GUARD_HOLD",
             "__cleanup__",
             "ds_ns_enter()",
@@ -611,6 +735,59 @@ class HookGuardAuditTest(unittest.TestCase):
             },
             "test_unguarded_proc",
         )
+
+    def test_adding_unguarded_proc_ns_operation_fails(self):
+        extra = {
+            "features/ns/vendor/port/synthetic.c": (
+                "const struct proc_ns_operations test_ops = {\n"
+                "\t.get = test_unguarded_ns_get,\n"
+                "};\n"
+                "struct ns_common *test_unguarded_ns_get("
+                "struct task_struct *task)\n{\n\treturn NULL;\n}\n"
+            )
+        }
+        files = dict(self.files)
+        files.update(extra)
+        result = audit_hooks(self.hooks_src, files, EXEMPT)
+        self.assertTrue(
+            any(
+                f["target"] == "test_unguarded_ns_get"
+                and f["reason"] == "unguarded replacement body"
+                for f in result["findings"]
+            ),
+            f"adding unguarded ns op must fail: {result['findings']}",
+        )
+
+    def test_comment_only_legacy_guard_does_not_pass(self):
+        modified = self.hooks_src.replace(
+            "static struct ds_hook hooks[] = {",
+            "static struct ds_hook hooks[] = {\n"
+            "\tHOOK(\"test_comment_guard\", test_comment_guard),",
+            1,
+        )
+        self.assertNotEqual(modified, self.hooks_src)
+        self._assert_unguarded_fails(
+            modified,
+            {
+                "features/ns/vendor/port/synthetic.c": (
+                    "int test_comment_guard(void)\n{\n"
+                    "\t/* ds_ns_enter(); ds_ns_leave(); */\n"
+                    "\t// ds_ns_hold(); ds_ns_unhold();\n"
+                    "\treturn 0;\n}\n"
+                )
+            },
+            "test_comment_guard",
+        )
+
+    def test_null_contract_allocators_return_null_when_refused(self):
+        aliases = _build_alias_map(self.files)
+        for target in (
+            "ds_userns_alloc_super",
+            "ds_userns_alloc_mnt_idmap",
+        ):
+            defn = _find_definition(self.files, aliases, target)
+            self.assertIsNotNone(defn, f"missing definition for {target}")
+            self.assertIn("DS_GUARD_RETURN(NULL);", defn[1], target)
 
     def test_exemption_requires_rationale(self):
         modified = self.hooks_src.replace(

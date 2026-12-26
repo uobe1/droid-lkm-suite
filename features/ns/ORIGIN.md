@@ -16,6 +16,9 @@ Local changes:
 
 - `Kbuild` and `Makefile` are project-specific; upstream build files are not vendored.
 - Module output name is `dnsk_ns.ko`; upstream internal `ds_` prefixes are retained.
+- `vendor/ns-guard.h` is a local unload-safety header; the vendored replacement
+  bodies and module-owned namespace callbacks enter the shared in-flight
+  accounting through its cleanup macros.
 - `vendor/port/exit.c`/`port.h`/`main.c`: `proc_exit_connector()` is an optional
   `CONFIG_CONNECTOR` facility and is absent on the target 6.12.30 kernel. The
   call is now a runtime-resolved function pointer; when the symbol is absent,

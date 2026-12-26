@@ -76,6 +76,8 @@ VFS, proc, nsfs and namespace ownership integration:
   sysfs_root_kn to avoid duplicate private symbol names.
 - Wrap nsfs ioctls with a checked original prologue; handle USER_NS-dependent
   queries and keep other native operations.
+- Local `vendor/ns-guard.h` instruments live replacement bodies and module-owned
+  namespace callbacks with shared in-flight unload accounting.
 - Short entry patches use 12-byte ADRP/ADD/BR only within architectural range;
   never touch an adjacent KCFI prefix. Smaller entries are rejected.
 fs/open.c dde41931c625e7eeff9c383af5bf55d40c3450e4c74e43d25352cf353d2b1874

@@ -21,6 +21,7 @@
 #include <linux/fs_struct.h>
 #include <linux/bsearch.h>
 #include <linux/sort.h>
+#include "ns-guard.h"
 #include "test.h"
 
 static struct kmem_cache *user_ns_cachep;
@@ -1331,6 +1332,7 @@ static inline struct user_namespace *to_user_ns(struct ns_common *ns)
 
 static struct ns_common *userns_get(struct task_struct *task)
 {
+	DS_GUARD_RETURN(NULL);
 	struct user_namespace *user_ns;
 
 	rcu_read_lock();
@@ -1342,11 +1344,13 @@ static struct ns_common *userns_get(struct task_struct *task)
 
 static void userns_put(struct ns_common *ns)
 {
+	DS_GUARD_HOLD();
 	put_user_ns(to_user_ns(ns));
 }
 
 static int userns_install(struct nsset *nsset, struct ns_common *ns)
 {
+	DS_GUARD_RETURN(-EAGAIN);
 	struct user_namespace *user_ns = to_user_ns(ns);
 	struct cred *cred;
 
@@ -1381,6 +1385,7 @@ static int userns_install(struct nsset *nsset, struct ns_common *ns)
 
 struct ns_common *ns_get_owner(struct ns_common *ns)
 {
+	DS_GUARD_RETURN(ERR_PTR(-EAGAIN));
 	struct user_namespace *my_user_ns = current_user_ns();
 	struct user_namespace *owner, *p;
 
@@ -1399,6 +1404,7 @@ struct ns_common *ns_get_owner(struct ns_common *ns)
 
 static struct user_namespace *userns_owner(struct ns_common *ns)
 {
+	DS_GUARD_HOLD();
 	return to_user_ns(ns)->parent;
 }
 

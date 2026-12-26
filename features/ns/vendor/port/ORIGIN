@@ -53,3 +53,5 @@ Adaptations:
 - memfd namespace sysctl/policy restored; native file allocation and seals retained.
 - Read-only entry preflight validates symbols, syscall/BPF pointer targets and their KCFI hashes before hooks.
 - Activation pins the module until reboot; no automatic boot loader is installed.
+- Local `vendor/ns-guard.h` instruments replacement entries and module-owned
+  `/proc/*/ns` and namespace-operation callbacks with shared in-flight accounting.

@@ -67,7 +67,7 @@ static void destroy_unused_super(struct super_block *s)
 struct super_block *alloc_super(struct file_system_type *type, int flags,
 				       struct user_namespace *user_ns)
 {
-	DS_GUARD_RETURN(ERR_PTR(-EAGAIN));
+	DS_GUARD_RETURN(NULL);
 	struct super_block *s = kzalloc(sizeof(struct super_block), GFP_KERNEL);
 	static const struct super_operations default_op;
 	int i;

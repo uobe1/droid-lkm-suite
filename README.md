@@ -45,9 +45,9 @@ dnskctl start-all        # 或者一次全开
   (设备与 Termux 均无 `ipset` 工具)
 - 已与原生 GKI 内核做过语义差分: QEMU (beryl Image) 上全模块 0 差异; 差分不含 E5/E2/E3,
   真机语义差分未做
-- 卸载采用两段式 quiesce + 在途引用, 所有已安装的 hook 替换体接入共享在途守卫,
-  裸 `rmmod` 在途时返回 `EAGAIN`; E5 (卸载后回原生态) 真机未通过, `ns` 及其余
-  模块的独立卸载仍待验证
+- 卸载采用两段式 quiesce + 在途引用, `hooks.c` 安装的全部 hook 替换体与模块提供的
+  `/proc/*/ns` link、`proc_ns_operations` 回调接入共享在途守卫; 裸 `rmmod` 在途时
+  返回 `EAGAIN`; E5 (卸载后回原生态) 真机未通过, `ns` 及其余模块的独立卸载仍待验证
 
 逐项状态与证据: [docs/status.md](docs/status.md).
 

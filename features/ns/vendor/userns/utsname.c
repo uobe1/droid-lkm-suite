@@ -133,6 +133,7 @@ static inline struct uts_namespace *to_uts_ns(struct ns_common *ns)
 
 static struct ns_common *utsns_get(struct task_struct *task)
 {
+	DS_GUARD_RETURN(NULL);
 	struct uts_namespace *ns = NULL;
 	struct nsproxy *nsproxy;
 
@@ -149,11 +150,13 @@ static struct ns_common *utsns_get(struct task_struct *task)
 
 static void utsns_put(struct ns_common *ns)
 {
+	DS_GUARD_HOLD();
 	put_uts_ns(to_uts_ns(ns));
 }
 
 static int utsns_install(struct nsset *nsset, struct ns_common *new)
 {
+	DS_GUARD_RETURN(-EAGAIN);
 	struct nsproxy *nsproxy = nsset->nsproxy;
 	struct uts_namespace *ns = to_uts_ns(new);
 
@@ -169,6 +172,7 @@ static int utsns_install(struct nsset *nsset, struct ns_common *new)
 
 static struct user_namespace *utsns_owner(struct ns_common *ns)
 {
+	DS_GUARD_HOLD();
 	return to_uts_ns(ns)->user_ns;
 }
 

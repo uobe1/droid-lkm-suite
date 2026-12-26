@@ -25,6 +25,7 @@
 #include <linux/idr.h>
 #include <uapi/linux/wait.h>
 #include <linux/module.h>
+#include "ns-guard.h"
 #include "port.h"
 
 atomic_t ds_pid_live = ATOMIC_INIT(0);
@@ -338,6 +339,7 @@ static inline struct pid_namespace *to_pid_ns(struct ns_common *ns)
 
 static struct ns_common *pidns_get(struct task_struct *task)
 {
+	DS_GUARD_RETURN(NULL);
 	struct pid_namespace *ns;
 
 	rcu_read_lock();
@@ -351,6 +353,7 @@ static struct ns_common *pidns_get(struct task_struct *task)
 
 static struct ns_common *pidns_for_children_get(struct task_struct *task)
 {
+	DS_GUARD_RETURN(NULL);
 	struct pid_namespace *ns = NULL;
 
 	task_lock(task);
@@ -374,11 +377,13 @@ static struct ns_common *pidns_for_children_get(struct task_struct *task)
 
 static void pidns_put(struct ns_common *ns)
 {
+	DS_GUARD_HOLD();
 	put_pid_ns(to_pid_ns(ns));
 }
 
 static int pidns_install(struct nsset *nsset, struct ns_common *ns)
 {
+	DS_GUARD_RETURN(-EAGAIN);
 	struct nsproxy *nsproxy = nsset->nsproxy;
 	struct pid_namespace *active = task_active_pid_ns(current);
 	struct pid_namespace *ancestor, *new = to_pid_ns(ns);
@@ -412,6 +417,7 @@ static int pidns_install(struct nsset *nsset, struct ns_common *ns)
 
 static struct ns_common *pidns_get_parent(struct ns_common *ns)
 {
+	DS_GUARD_RETURN(ERR_PTR(-EAGAIN));
 	struct pid_namespace *active = task_active_pid_ns(current);
 	struct pid_namespace *pid_ns, *p;
 
@@ -430,6 +436,7 @@ static struct ns_common *pidns_get_parent(struct ns_common *ns)
 
 static struct user_namespace *pidns_owner(struct ns_common *ns)
 {
+	DS_GUARD_HOLD();
 	return to_pid_ns(ns)->user_ns;
 }
 
