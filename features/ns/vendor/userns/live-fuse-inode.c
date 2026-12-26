@@ -2,6 +2,7 @@
 /* FUSE user-namespace paths from the pinned android16-6.12 DDK.
  * Copyright (C) 2001-2008 Miklos Szeredi <miklos@szeredi.hu>
  */
+#include "ns-guard.h"
 #include "fs/fuse/fuse_i.h"
 #include <linux/file.h>
 #include <linux/slab.h>
@@ -25,6 +26,7 @@ void fuse_change_attributes_common(struct inode *inode, struct fuse_attr *attr,
 				   struct fuse_statx *sx,
 				   u64 attr_valid, u32 cache_mask)
 {
+	DS_GUARD_HOLD();
 	struct fuse_conn *fc = get_fuse_conn(inode);
 	struct fuse_inode *fi = get_fuse_inode(inode);
 
@@ -106,6 +108,7 @@ void fuse_change_attributes_common(struct inode *inode, struct fuse_attr *attr,
 void fuse_fillattr(struct mnt_idmap *idmap, struct inode *inode,
 			  struct fuse_attr *attr, struct kstat *stat)
 {
+	DS_GUARD_HOLD();
 	unsigned int blkbits;
 	struct fuse_conn *fc = get_fuse_conn(inode);
 	vfsuid_t vfsuid = make_vfsuid(idmap, fc->user_ns,

@@ -1087,12 +1087,15 @@ jobs:
           cp -a tests/qemu/assets/android/. rootfs/
           chmod 0755 rootfs/system/bin/linker64
           aarch64-linux-gnu-gcc -static -O2 -o ns_hammer tests/qemu/ns_hammer.c
+          aarch64-linux-gnu-gcc -static -O2 -o fuse_test tests/qemu/fuse_test.c
           cp ns_hammer rootfs/ns_hammer
           chmod 0755 rootfs/ns_hammer
+          cp fuse_test rootfs/fuse_test
+          chmod 0755 rootfs/fuse_test
           cp tests/qemu/init-active-unload-concurrent rootfs/init
           chmod 0755 rootfs/init
           (cd rootfs && find . | cpio -o -H newc | gzip -9) > initramfs.cpio.gz
-          ls -l device/Image initramfs.cpio.gz rootfs/ns_hammer
+          ls -l device/Image initramfs.cpio.gz rootfs/ns_hammer rootfs/fuse_test
       - name: Boot the device Image and run the concurrent unload
         run: |
           set +e
@@ -1106,11 +1109,14 @@ jobs:
           echo "qemu_rc=$rc"
           [ "$rc" -eq 0 ] || { echo "QEMU did not exit cleanly" >&2; exit 1; }
           for m in DNSK_QEMU_OK DNSK_LOAD_ALL_OK DNSK_LSMOD_ALL_PRESENT \
-                   DNSK_UNLOAD_NS_OK DNSK_LSMOD_CLEAN_OK DNSK_SYSFS_CLEAN_OK \
-                   DNSK_UNLOAD_NO_WARN_OK DNSK_POST_NS_RESTORED \
-                   DNSK_UNLOAD_tmpfsx_OK DNSK_UNLOAD_cgpids_OK \
-                   DNSK_UNLOAD_ipset_OK DNSK_UNLOAD_netfilter_OK \
-                   DNSK_UNLOAD_devtmpfs_OK DNSK_UNLOAD_core_OK; do
+                   DNSK_HAMMER_MARKER_OK DNSK_HAMMER_OK \
+                   DNSK_FUSE_HAMMER_MARKER_OK \
+                   DNSK_FUSE_HAMMER_OK DNSK_UNLOAD_NS_OK DNSK_LSMOD_CLEAN_OK \
+                   DNSK_SYSFS_CLEAN_OK DNSK_UNLOAD_NO_WARN_OK \
+                   DNSK_POST_NS_RESTORED DNSK_UNLOAD_tmpfsx_OK \
+                   DNSK_UNLOAD_cgpids_OK DNSK_UNLOAD_ipset_OK \
+                   DNSK_UNLOAD_netfilter_OK DNSK_UNLOAD_devtmpfs_OK \
+                   DNSK_UNLOAD_core_OK; do
             grep -qF "$m" qemu.log || { echo "missing $m" >&2; exit 1; }
           done
           echo "EAGAIN_count=$(grep -c DNSK_UNLOAD_NS_EAGAIN qemu.log || true)"

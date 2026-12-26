@@ -2,6 +2,7 @@
 /* UID/GID syscalls from Android common kernel/sys.c. Keep native set-ID
  * permission checks, LSM callbacks, user accounting and Android audit hooks.
  */
+#include "ns-guard.h"
 #include <linux/cred.h>
 #include <linux/user_namespace.h>
 #include <linux/security.h>
@@ -70,6 +71,7 @@ error:
 
 SYSCALL_DEFINE2(ds_setregid, gid_t, rgid, gid_t, egid)
 {
+	DS_GUARD_RETURN(-EAGAIN);
 	return ds_identity_setregid(rgid, egid);
 }
 
@@ -118,6 +120,7 @@ error:
 
 SYSCALL_DEFINE1(ds_setgid, gid_t, gid)
 {
+	DS_GUARD_RETURN(-EAGAIN);
 	return ds_identity_setgid(gid);
 }
 
@@ -240,6 +243,7 @@ error:
 
 SYSCALL_DEFINE2(ds_setreuid, uid_t, ruid, uid_t, euid)
 {
+	DS_GUARD_RETURN(-EAGAIN);
 	return ds_identity_setreuid(ruid, euid);
 }
 
@@ -305,6 +309,7 @@ error:
 
 SYSCALL_DEFINE1(ds_setuid, uid_t, uid)
 {
+	DS_GUARD_RETURN(-EAGAIN);
 	return ds_identity_setuid(uid);
 }
 
@@ -392,11 +397,13 @@ error:
 
 SYSCALL_DEFINE3(ds_setresuid, uid_t, ruid, uid_t, euid, uid_t, suid)
 {
+	DS_GUARD_RETURN(-EAGAIN);
 	return ds_identity_setresuid(ruid, euid, suid);
 }
 
 SYSCALL_DEFINE3(ds_getresuid, uid_t __user *, ruidp, uid_t __user *, euidp, uid_t __user *, suidp)
 {
+	DS_GUARD_RETURN(-EAGAIN);
 	const struct cred *cred = current_cred();
 	int retval;
 	uid_t ruid, euid, suid;
@@ -483,11 +490,13 @@ error:
 
 SYSCALL_DEFINE3(ds_setresgid, gid_t, rgid, gid_t, egid, gid_t, sgid)
 {
+	DS_GUARD_RETURN(-EAGAIN);
 	return ds_identity_setresgid(rgid, egid, sgid);
 }
 
 SYSCALL_DEFINE3(ds_getresgid, gid_t __user *, rgidp, gid_t __user *, egidp, gid_t __user *, sgidp)
 {
+	DS_GUARD_RETURN(-EAGAIN);
 	const struct cred *cred = current_cred();
 	int retval;
 	gid_t rgid, egid, sgid;
@@ -551,6 +560,7 @@ change_okay:
 
 SYSCALL_DEFINE1(ds_setfsuid, uid_t, uid)
 {
+	DS_GUARD_RETURN(-EAGAIN);
 	return ds_identity_setfsuid(uid);
 }
 
@@ -595,6 +605,7 @@ change_okay:
 
 SYSCALL_DEFINE1(ds_setfsgid, gid_t, gid)
 {
+	DS_GUARD_RETURN(-EAGAIN);
 	return ds_identity_setfsgid(gid);
 }
 

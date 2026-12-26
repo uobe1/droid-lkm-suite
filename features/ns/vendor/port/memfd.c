@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /* Namespace policy from kernel/pid_sysctl.h and mm/memfd.c; native allocation retained. */
+#include "ns-guard.h"
 #include <linux/pid_namespace.h>
 #include <linux/capability.h>
 #include <linux/sysctl.h>
@@ -65,6 +66,7 @@ void ds_memfd_exit(void)
 
 asmlinkage long __arm64_sys_ds_memfd_create(const struct pt_regs *regs)
 {
+	DS_GUARD_RETURN(-EAGAIN);
 	const unsigned int allowed = MFD_CLOEXEC | MFD_ALLOW_SEALING |
 		MFD_HUGETLB | MFD_NOEXEC_SEAL | MFD_EXEC;
 	unsigned int flags = regs->regs[1];

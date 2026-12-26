@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0
+#include "ns-guard.h"
 #include <linux/proc_fs.h>
 #include <linux/nsproxy.h>
 #include <linux/ptrace.h>
@@ -117,6 +118,7 @@ static struct dentry *proc_ns_instantiate(struct dentry *dentry,
 
 static int proc_ns_dir_readdir(struct file *file, struct dir_context *ctx)
 {
+	DS_GUARD_RETURN(-EAGAIN);
 	struct task_struct *task = get_proc_task(file_inode(file));
 	const struct proc_ns_operations **entry, **last;
 
@@ -151,6 +153,7 @@ const struct file_operations proc_ns_dir_operations = {
 static struct dentry *proc_ns_dir_lookup(struct inode *dir,
 				struct dentry *dentry, unsigned int flags)
 {
+	DS_GUARD_RETURN(ERR_PTR(-EAGAIN));
 	struct task_struct *task = get_proc_task(dir);
 	const struct proc_ns_operations **entry, **last;
 	unsigned int len = dentry->d_name.len;

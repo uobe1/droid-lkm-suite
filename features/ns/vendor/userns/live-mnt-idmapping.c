@@ -8,6 +8,7 @@
  * functions with the upstream implementations; the live user_namespace
  * helpers in this module provide the real map math.
  */
+#include "ns-guard.h"
 #include <linux/module.h>
 #include <linux/cred.h>
 #include <linux/fs.h>
@@ -25,6 +26,7 @@ struct ds_mnt_idmap {
 vfsuid_t ds_userns_make_vfsuid(struct mnt_idmap *idmap,
 			       struct user_namespace *fs_userns, kuid_t kuid)
 {
+	DS_GUARD_HOLD();
 	struct ds_mnt_idmap *id = (void *)idmap;
 	uid_t uid;
 
@@ -44,6 +46,7 @@ vfsuid_t ds_userns_make_vfsuid(struct mnt_idmap *idmap,
 vfsgid_t ds_userns_make_vfsgid(struct mnt_idmap *idmap,
 			       struct user_namespace *fs_userns, kgid_t kgid)
 {
+	DS_GUARD_HOLD();
 	struct ds_mnt_idmap *id = (void *)idmap;
 	gid_t gid;
 
@@ -63,6 +66,7 @@ vfsgid_t ds_userns_make_vfsgid(struct mnt_idmap *idmap,
 kuid_t ds_userns_from_vfsuid(struct mnt_idmap *idmap,
 			     struct user_namespace *fs_userns, vfsuid_t vfsuid)
 {
+	DS_GUARD_HOLD();
 	struct ds_mnt_idmap *id = (void *)idmap;
 	uid_t uid;
 
@@ -81,6 +85,7 @@ kuid_t ds_userns_from_vfsuid(struct mnt_idmap *idmap,
 kgid_t ds_userns_from_vfsgid(struct mnt_idmap *idmap,
 			     struct user_namespace *fs_userns, vfsgid_t vfsgid)
 {
+	DS_GUARD_HOLD();
 	struct ds_mnt_idmap *id = (void *)idmap;
 	gid_t gid;
 

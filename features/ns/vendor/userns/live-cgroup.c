@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0
+#include "ns-guard.h"
 #include "kernel/cgroup/cgroup-internal.h"
 
 #include <linux/sched/task.h>
@@ -39,6 +40,7 @@ static struct cgroup_namespace *alloc_cgroup_ns(void)
 
 void ds_userns_free_cgroup_ns(struct cgroup_namespace *ns)
 {
+	DS_GUARD_HOLD();
 	put_css_set(ns->root_cset);
 	dec_cgroup_namespaces(ns->ucounts);
 	put_user_ns(ns->user_ns);
@@ -51,6 +53,7 @@ struct cgroup_namespace *ds_userns_copy_cgroup_ns(unsigned long flags,
 					struct user_namespace *user_ns,
 					struct cgroup_namespace *old_ns)
 {
+	DS_GUARD_RETURN(ERR_PTR(-EAGAIN));
 	struct cgroup_namespace *new_ns;
 	struct ucounts *ucounts;
 	struct css_set *cset;
@@ -97,6 +100,7 @@ extern const struct fs_context_operations cgroup1_fs_context_ops;
 extern bool have_favordynmods;
 int ds_userns_cgroup_init_fs_context(struct fs_context *fc)
 {
+	DS_GUARD_RETURN(-EAGAIN);
 	struct cgroup_fs_context *ctx;
 
 	ctx = kzalloc(sizeof(struct cgroup_fs_context), GFP_KERNEL);

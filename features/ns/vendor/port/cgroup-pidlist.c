@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-only
+#include "ns-guard.h"
 #include "kernel/cgroup/cgroup-internal.h"
 
 #include <linux/ctype.h>
@@ -229,6 +230,7 @@ static int pidlist_array_load(struct cgroup *cgrp, enum cgroup_filetype type,
 
 void *ds_cgroup_pidlist_start(struct seq_file *s, loff_t *pos)
 {
+	DS_GUARD_RETURN(ERR_PTR(-EAGAIN));
 	/*
 	 * Initially we receive a position value that corresponds to
 	 * one more than the last pid shown (or 0 on the first call or

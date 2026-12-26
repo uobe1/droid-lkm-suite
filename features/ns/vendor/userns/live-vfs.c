@@ -5,6 +5,7 @@
  *  Copyright (C) 1991, 1992  Linus Torvalds
  */
 
+#include "ns-guard.h"
 #include <linux/string.h>
 #include <linux/mm.h>
 #include <linux/file.h>
@@ -124,6 +125,7 @@ static const struct cred *access_override_creds(void)
 
 long ds_userns_do_faccessat(int dfd, const char __user *filename, int mode, int flags)
 {
+	DS_GUARD_RETURN(-EAGAIN);
 	struct path path;
 	struct inode *inode;
 	int res;
@@ -196,6 +198,7 @@ out:
 
 SYSCALL_DEFINE1(ds_chroot, const char __user *, filename)
 {
+	DS_GUARD_RETURN(-EAGAIN);
 	struct path path;
 	int error;
 	unsigned int lookup_flags = LOOKUP_FOLLOW | LOOKUP_DIRECTORY;
@@ -253,6 +256,7 @@ static inline bool setattr_vfsgid(struct iattr *attr, kgid_t kgid)
 
 int ds_userns_chown_common(const struct path *path, uid_t user, gid_t group)
 {
+	DS_GUARD_RETURN(-EAGAIN);
 	struct mnt_idmap *idmap;
 	struct user_namespace *fs_userns;
 	struct inode *inode = path->dentry->d_inode;
@@ -301,6 +305,7 @@ bool ds_userns_privileged_wrt_inode_uidgid(struct user_namespace *ns,
 				 struct mnt_idmap *idmap,
 				 const struct inode *inode)
 {
+	DS_GUARD_HOLD();
 	return vfsuid_has_mapping(ns, i_uid_into_vfsuid(idmap, inode)) &&
 	       vfsgid_has_mapping(ns, i_gid_into_vfsgid(idmap, inode));
 }
@@ -318,6 +323,7 @@ bool ds_userns_privileged_wrt_inode_uidgid(struct user_namespace *ns,
 bool ds_userns_capable_wrt_inode_uidgid(struct mnt_idmap *idmap,
 			      const struct inode *inode, int cap)
 {
+	DS_GUARD_HOLD();
 	struct user_namespace *ns = current_user_ns();
 
 	return ns_capable(ns, cap) &&
@@ -326,6 +332,7 @@ bool ds_userns_capable_wrt_inode_uidgid(struct mnt_idmap *idmap,
 bool ds_userns_inode_owner_or_capable(struct mnt_idmap *idmap,
 			    const struct inode *inode)
 {
+	DS_GUARD_HOLD();
 	vfsuid_t vfsuid;
 	struct user_namespace *ns;
 

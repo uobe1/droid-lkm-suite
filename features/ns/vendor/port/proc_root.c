@@ -6,6 +6,7 @@
  *
  *  proc root directory handling functions
  */
+#include "ns-guard.h"
 #include <linux/errno.h>
 #include <linux/time.h>
 #include <linux/proc_fs.h>
@@ -243,6 +244,7 @@ static const struct fs_context_operations proc_fs_context_ops = {
 
 int ds_proc_init_fs_context(struct fs_context *fc)
 {
+	DS_GUARD_RETURN(-EAGAIN);
 	struct proc_fs_context *ctx;
 
 	ctx = kzalloc(sizeof(struct proc_fs_context), GFP_KERNEL);
@@ -259,6 +261,7 @@ int ds_proc_init_fs_context(struct fs_context *fc)
 
 void ds_proc_kill_sb(struct super_block *sb)
 {
+	DS_GUARD_HOLD();
 	struct proc_fs_info *fs_info = proc_sb_info(sb);
 
 	if (!fs_info) {

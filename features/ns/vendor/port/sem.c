@@ -70,6 +70,7 @@
  *   The worst-case behavior is nevertheless O(N^2) for N wakeups.
  */
 
+#include "ns-guard.h"
 #include <linux/compat.h>
 #include <linux/slab.h>
 #include <linux/spinlock.h>
@@ -623,6 +624,7 @@ long ksys_semget(key_t key, int nsems, int semflg)
 
 SYSCALL_DEFINE3(ds_semget, key_t, key, int, nsems, int, semflg)
 {
+	DS_GUARD_RETURN(-EAGAIN);
 	return ksys_semget(key, nsems, semflg);
 }
 
@@ -1704,6 +1706,7 @@ static long ksys_semctl(int semid, int semnum, int cmd, unsigned long arg, int v
 
 SYSCALL_DEFINE4(ds_semctl, int, semid, int, semnum, int, cmd, unsigned long, arg)
 {
+	DS_GUARD_RETURN(-EAGAIN);
 	return ksys_semctl(semid, semnum, cmd, arg, IPC_64);
 }
 

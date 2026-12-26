@@ -2,6 +2,7 @@
 /* Android common fs/fs_context.c: preserve user namespace ownership in
  * creation, duplication and destruction; native filesystem/LSM ops unchanged.
  */
+#include "ns-guard.h"
 #include <linux/fs_context.h>
 #include <linux/fs.h>
 #include <linux/nsproxy.h>
@@ -18,6 +19,7 @@ struct fs_context *ds_userns_alloc_fs_context(struct file_system_type *fs_type,
 				      unsigned int sb_flags_mask,
 				      enum fs_context_purpose purpose)
 {
+	DS_GUARD_RETURN(ERR_PTR(-EAGAIN));
 	int (*init_fs_context)(struct fs_context *);
 	struct fs_context *fc;
 	int ret = -ENOMEM;
@@ -69,6 +71,7 @@ err_fc:
 
 struct fs_context *vfs_dup_fs_context(struct fs_context *src_fc)
 {
+	DS_GUARD_RETURN(ERR_PTR(-EAGAIN));
 	struct fs_context *fc;
 	int ret;
 
@@ -127,6 +130,7 @@ static void put_fc_log(struct fs_context *fc)
 
 void put_fs_context(struct fs_context *fc)
 {
+	DS_GUARD_HOLD();
 	struct super_block *sb;
 
 	if (fc->root) {

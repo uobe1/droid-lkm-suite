@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /* Native map handlers from fs/proc/base.c; retain existing native directory entries. */
+#include "ns-guard.h"
 #include <linux/proc_fs.h>
 #include <linux/seq_file.h>
 #include <linux/user_namespace.h>
@@ -220,17 +221,21 @@ void ds_userns_proc_cleanup(void)
 }
 struct dentry *ds_userns_tgid_lookup(struct inode *dir, struct dentry *dentry, unsigned int flags)
 {
-    return proc_pident_lookup(dir, dentry, tgid_entries, tgid_entries + tgid_count);
+	DS_GUARD_RETURN(ERR_PTR(-EAGAIN));
+	return proc_pident_lookup(dir, dentry, tgid_entries, tgid_entries + tgid_count);
 }
 struct dentry *ds_userns_tid_lookup(struct inode *dir, struct dentry *dentry, unsigned int flags)
 {
-    return proc_pident_lookup(dir, dentry, tid_entries, tid_entries + tid_count);
+	DS_GUARD_RETURN(ERR_PTR(-EAGAIN));
+	return proc_pident_lookup(dir, dentry, tid_entries, tid_entries + tid_count);
 }
 int ds_userns_tgid_readdir(struct file *file, struct dir_context *ctx)
 {
-    return proc_pident_readdir(file, ctx, tgid_entries, tgid_count);
+	DS_GUARD_RETURN(-EAGAIN);
+	return proc_pident_readdir(file, ctx, tgid_entries, tgid_count);
 }
 int ds_userns_tid_readdir(struct file *file, struct dir_context *ctx)
 {
-    return proc_pident_readdir(file, ctx, tid_entries, tid_count);
+	DS_GUARD_RETURN(-EAGAIN);
+	return proc_pident_readdir(file, ctx, tid_entries, tid_count);
 }

@@ -3,6 +3,7 @@
  * Share the native namespace tree, locks and sequence counter. Both explicit
  * release and callers which inline release must use the USER_NS implementation.
  */
+#include "ns-guard.h"
 #include <linux/syscalls.h>
 #include <linux/mnt_namespace.h>
 #include <linux/user_namespace.h>
@@ -121,6 +122,7 @@ static struct mount *mnt_find_id_at_reverse(struct mnt_namespace *ns, u64 mnt_id
 #define free_mnt_ns ds_userns_free_mnt_ns
 void mnt_ns_release(struct mnt_namespace *ns)
 {
+	DS_GUARD_HOLD();
 	lockdep_assert_not_held(&mnt_ns_tree_lock);
 
 	/* keep alive for {list,stat}mount() */
@@ -155,6 +157,7 @@ static void dec_mnt_namespaces(struct ucounts *ucounts)
 
 void free_mnt_ns(struct mnt_namespace *ns)
 {
+	DS_GUARD_HOLD();
 	if (!is_anon_ns(ns))
 		ns_free_inum(&ns->ns);
 	dec_mnt_namespaces(ns->ucounts);
@@ -170,6 +173,7 @@ void free_mnt_ns(struct mnt_namespace *ns)
  */
 struct mnt_namespace *alloc_mnt_ns(struct user_namespace *user_ns, bool anon)
 {
+	DS_GUARD_RETURN(ERR_PTR(-EAGAIN));
 	struct mnt_namespace *new_ns;
 	struct ucounts *ucounts;
 	int ret;
@@ -668,6 +672,7 @@ SYSCALL_DEFINE4(ds_statmount, const struct mnt_id_req __user *, req,
 		struct statmount __user *, buf, size_t, bufsize,
 		unsigned int, flags)
 {
+	DS_GUARD_RETURN(-EAGAIN);
 	struct mnt_namespace *ns __free(mnt_ns_release) = NULL;
 	struct kstatmount *ks __free(kfree) = NULL;
 	struct mnt_id_req kreq;
@@ -820,6 +825,7 @@ static inline int prepare_klistmount(struct klistmount *kls, struct mnt_id_req *
 SYSCALL_DEFINE4(ds_listmount, const struct mnt_id_req __user *, req,
 		u64 __user *, mnt_ids, size_t, nr_mnt_ids, unsigned int, flags)
 {
+	DS_GUARD_RETURN(-EAGAIN);
 	struct klistmount kls __free(klistmount_free) = {};
 	const size_t maxcount = 1000000;
 	struct mnt_id_req kreq;
@@ -865,6 +871,7 @@ SYSCALL_DEFINE4(ds_listmount, const struct mnt_id_req __user *, req,
 
 bool ds_userns_mnt_may_suid(struct vfsmount *mnt)
 {
+	DS_GUARD_HOLD();
 	/*
 	 * Foreign mounts (accessed via fchdir or through /proc
 	 * symlinks) are always treated as if they are nosuid.  This

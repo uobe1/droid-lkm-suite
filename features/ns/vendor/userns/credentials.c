@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /* Android common kernel/cred.c. Private credentials in the core-test target;
  * native task/file credential lifecycle replacements in the live VM target. */
+#include "ns-guard.h"
 #include <linux/cred.h>
 #include <linux/user_namespace.h>
 #include <linux/security.h>
@@ -13,6 +14,7 @@ static atomic_t live_creds = ATOMIC_INIT(0);
 
 void ds_userns_put_cred_rcu(struct rcu_head *rcu)
 {
+	DS_GUARD_HOLD();
 	struct cred *cred = container_of(rcu, struct cred, rcu);
 
 	if (atomic_long_read(&cred->usage) != 0)
@@ -38,6 +40,7 @@ void ds_userns_put_cred_rcu(struct rcu_head *rcu)
 
 void ds_userns_put_cred(struct cred *cred)
 {
+	DS_GUARD_HOLD();
 	BUG_ON(atomic_long_read(&cred->usage) != 0);
 	BUG_ON(cred == current->cred || cred == current->real_cred);
 	if (cred->non_rcu)
@@ -98,6 +101,7 @@ error:
 
 struct cred *ds_userns_prepare_creds(void)
 {
+	DS_GUARD_RETURN(NULL);
 	return ds_userns_prepare_creds_from(current_cred());
 }
 

@@ -53,6 +53,7 @@
  *			 :  base.c too.
  */
 
+#include "ns-guard.h"
 #include <linux/types.h>
 #include <linux/errno.h>
 #include <linux/time.h>
@@ -387,6 +388,7 @@ static inline void task_untag_mask(struct seq_file *m, struct mm_struct *mm)
 int ds_userns_proc_pid_status(struct seq_file *m, struct pid_namespace *ns,
 			struct pid *pid, struct task_struct *task)
 {
+	DS_GUARD_RETURN(-EAGAIN);
 	struct mm_struct *mm = get_task_mm(task);
 
 	seq_puts(m, "Name:\t");

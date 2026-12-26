@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0
 /* Mapping and setgroups policy from Android common kernel/groups.c. */
+#include "ns-guard.h"
 #include <linux/cred.h>
 #include <linux/syscalls.h>
 #include <linux/user_namespace.h>
@@ -44,6 +45,7 @@ static int groups_from_user(struct group_info *group_info,
 
 SYSCALL_DEFINE2(ds_getgroups, int, gidsetsize, gid_t __user *, grouplist)
 {
+	DS_GUARD_RETURN(-EAGAIN);
 	const struct cred *cred = current_cred();
 	int i;
 
@@ -76,6 +78,7 @@ bool ds_identity_may_setgroups(void)
 
 SYSCALL_DEFINE2(ds_setgroups, int, gidsetsize, gid_t __user *, grouplist)
 {
+	DS_GUARD_RETURN(-EAGAIN);
 	struct group_info *group_info;
 	int retval;
 

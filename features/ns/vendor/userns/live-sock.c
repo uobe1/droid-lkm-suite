@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 /* Namespace-aware peer credentials from net/core/sock.c. */
+#include "ns-guard.h"
 #include <linux/user_namespace.h>
 #include <linux/pid_namespace.h>
 #include <linux/socket.h>
@@ -10,7 +11,8 @@ extern const struct cred *sk_get_peer_cred(struct sock *);
 int ds_userns_sk_getsockopt(struct sock *sk, int level, int option,
                            sockptr_t value, sockptr_t length)
 {
-    struct user_namespace *ns = current_user_ns();
+	DS_GUARD_RETURN(-EAGAIN);
+	struct user_namespace *ns = current_user_ns();
     int len;
 
     if (option != SO_PEERCRED && option != SO_PEERGROUPS)

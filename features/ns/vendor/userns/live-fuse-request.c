@@ -2,6 +2,7 @@
 /* FUSE user-namespace paths from the pinned android16-6.12 DDK.
  * Copyright (C) 2001-2008 Miklos Szeredi <miklos@szeredi.hu>
  */
+#include "ns-guard.h"
 #include "fs/fuse/fuse_i.h"
 #include <linux/file.h>
 #include <linux/slab.h>
@@ -58,6 +59,7 @@ struct fuse_req *fuse_get_req(struct mnt_idmap *idmap,
 				     struct fuse_mount *fm,
 				     bool for_background)
 {
+	DS_GUARD_RETURN(ERR_PTR(-EAGAIN));
 	struct fuse_conn *fc = fm->fc;
 	struct fuse_req *req;
 	bool no_idmap = !fm->sb || (fm->sb->s_iflags & SB_I_NOIDMAP);
@@ -189,6 +191,7 @@ extern ssize_t ds_userns_fuse_simple_request_original(struct mnt_idmap *,
 ssize_t ds_userns_fuse_simple_request(struct mnt_idmap *idmap,
 				      struct fuse_mount *fm, struct fuse_args *args)
 {
+	DS_GUARD_RETURN(-EAGAIN);
 	unsigned int saved_size = 0;
 	bool plain_lookup = false;
 	ssize_t ret;

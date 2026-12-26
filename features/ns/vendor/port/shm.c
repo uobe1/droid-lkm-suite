@@ -25,6 +25,7 @@
  * Davidlohr Bueso <davidlohr.bueso@hp.com>, June 2013.
  */
 
+#include "ns-guard.h"
 #include <linux/slab.h>
 #include <linux/mm.h>
 #include <linux/hugetlb.h>
@@ -850,6 +851,7 @@ long ksys_shmget(key_t key, size_t size, int shmflg)
 
 SYSCALL_DEFINE3(ds_shmget, key_t, key, size_t, size, int, shmflg)
 {
+	DS_GUARD_RETURN(-EAGAIN);
 	return ksys_shmget(key, size, shmflg);
 }
 
@@ -1299,6 +1301,7 @@ static long ksys_shmctl(int shmid, int cmd, struct shmid_ds __user *buf, int ver
 
 SYSCALL_DEFINE3(ds_shmctl, int, shmid, int, cmd, struct shmid_ds __user *, buf)
 {
+	DS_GUARD_RETURN(-EAGAIN);
 	return ksys_shmctl(shmid, cmd, buf, IPC_64);
 }
 
@@ -1842,6 +1845,7 @@ long ksys_shmdt(char __user *shmaddr)
 
 SYSCALL_DEFINE1(ds_shmdt, char __user *, shmaddr)
 {
+	DS_GUARD_RETURN(-EAGAIN);
 	return ksys_shmdt(shmaddr);
 }
 

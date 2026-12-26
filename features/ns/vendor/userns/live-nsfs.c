@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0
 /* Restore USER_NS-dependent nsfs ioctls and network inode ownership. */
+#include "ns-guard.h"
 #include <linux/fs.h>
 #include <linux/proc_ns.h>
 #include <linux/user_namespace.h>
@@ -11,6 +12,7 @@ extern int open_related_ns(struct ns_common *, struct ns_common *(*)(struct ns_c
 extern long ds_userns_ns_ioctl_original(struct file *, unsigned int, unsigned long);
 long ds_userns_ns_ioctl(struct file *file, unsigned int request, unsigned long arg)
 {
+	DS_GUARD_RETURN(-EAGAIN);
 	struct ns_common *ns = get_proc_ns(file_inode(file));
 
 	if (request == NS_GET_USERNS)
@@ -30,6 +32,7 @@ long ds_userns_ns_ioctl(struct file *file, unsigned int request, unsigned long a
 
 void ds_userns_net_ns_get_ownership(const struct net *net, kuid_t *uid, kgid_t *gid)
 {
+	DS_GUARD_HOLD();
 	if (net) {
 		kuid_t ns_root_uid = make_kuid(net->user_ns, 0);
 		kgid_t ns_root_gid = make_kgid(net->user_ns, 0);

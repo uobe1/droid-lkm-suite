@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /* Preserve the host reboot handler; child namespaces use the upstream PID helper. */
+#include "ns-guard.h"
 #include <linux/capability.h>
 #include <linux/pid_namespace.h>
 #include <linux/reboot.h>
@@ -9,6 +10,7 @@ long (*ds_native_reboot)(const struct pt_regs *regs);
 
 asmlinkage long __arm64_sys_ds_reboot(const struct pt_regs *regs)
 {
+	DS_GUARD_RETURN(-EAGAIN);
 	struct pid_namespace *ns = task_active_pid_ns(current);
 	int magic1 = regs->regs[0], magic2 = regs->regs[1];
 	unsigned int cmd = regs->regs[2];

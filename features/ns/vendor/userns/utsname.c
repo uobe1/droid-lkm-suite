@@ -5,6 +5,7 @@
  *  Author: Serge Hallyn <serue@us.ibm.com>
  */
 
+#include "ns-guard.h"
 #include <linux/export.h>
 #include <linux/uts.h>
 #include <linux/utsname.h>
@@ -98,6 +99,7 @@ fail:
 struct uts_namespace *copy_utsname(unsigned long flags,
 	struct user_namespace *user_ns, struct uts_namespace *old_ns)
 {
+	DS_GUARD_RETURN(ERR_PTR(-EAGAIN));
 	struct uts_namespace *new_ns;
 
 	BUG_ON(!old_ns);
@@ -114,6 +116,7 @@ struct uts_namespace *copy_utsname(unsigned long flags,
 
 void free_uts_ns(struct uts_namespace *ns)
 {
+	DS_GUARD_HOLD();
 	dec_uts_namespaces(ns->ucounts);
 	put_user_ns(ns->user_ns);
 	ns_free_inum(&ns->ns);

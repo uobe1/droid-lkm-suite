@@ -3,6 +3,7 @@
  * inlined destroy_unused_super() paths in sget/sget_fc. Native lists, locks,
  * reclaim callbacks and filesystem/LSM policies are retained.
  */
+#include "ns-guard.h"
 #include <linux/slab.h>
 #include <linux/fs.h>
 #include <linux/security.h>
@@ -39,6 +40,7 @@ static inline void super_unlock_excl(struct super_block *sb)
 
 void destroy_super_work(struct work_struct *work)
 {
+	DS_GUARD_HOLD();
 	struct super_block *s = container_of(work, struct super_block,
 							destroy_work);
 	fsnotify_sb_free(s);
@@ -65,6 +67,7 @@ static void destroy_unused_super(struct super_block *s)
 struct super_block *alloc_super(struct file_system_type *type, int flags,
 				       struct user_namespace *user_ns)
 {
+	DS_GUARD_RETURN(ERR_PTR(-EAGAIN));
 	struct super_block *s = kzalloc(sizeof(struct super_block), GFP_KERNEL);
 	static const struct super_operations default_op;
 	int i;
@@ -151,6 +154,7 @@ struct super_block *sget_fc(struct fs_context *fc,
 			    int (*test)(struct super_block *, struct fs_context *),
 			    int (*set)(struct super_block *, struct fs_context *))
 {
+	DS_GUARD_RETURN(ERR_PTR(-EAGAIN));
 	struct super_block *s = NULL;
 	struct super_block *old;
 	struct user_namespace *user_ns = fc->global ? &init_user_ns : fc->user_ns;
@@ -238,6 +242,7 @@ struct super_block *sget(struct file_system_type *type,
 			int flags,
 			void *data)
 {
+	DS_GUARD_RETURN(ERR_PTR(-EAGAIN));
 	struct user_namespace *user_ns = current_user_ns();
 	struct super_block *s = NULL;
 	struct super_block *old;

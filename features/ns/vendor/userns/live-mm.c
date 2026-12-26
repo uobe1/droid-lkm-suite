@@ -2,6 +2,7 @@
 /* Preserve mm user namespace ownership around native initialization; retain
  * native teardown including the USER_NS reference missing from this kernel.
  */
+#include "ns-guard.h"
 #include <linux/mm.h>
 #include <linux/mmu_notifier.h>
 #include <linux/slab.h>
@@ -100,6 +101,7 @@ static bool ds_mm_untrack(struct mm_struct *mm)
 
 struct mm_struct *ds_userns_mm_alloc(void)
 {
+	DS_GUARD_RETURN(NULL);
 	struct mm_struct *mm = ds_userns_mm_alloc_original();
 
 	/*
@@ -115,6 +117,7 @@ struct mm_struct *ds_userns_mm_alloc(void)
 
 void ds_userns_wake_up_new_task(struct task_struct *p)
 {
+	DS_GUARD_HOLD();
 	struct user_namespace *ns = current->mm ? current->mm->user_ns :
 						   current_user_ns();
 
@@ -241,6 +244,7 @@ static void cleanup_lazy_tlbs(struct mm_struct *mm)
 
 void ds_userns_mmdrop(struct mm_struct *mm)
 {
+	DS_GUARD_HOLD();
 	BUG_ON(mm == &init_mm);
 	WARN_ON_ONCE(mm == current->mm);
 

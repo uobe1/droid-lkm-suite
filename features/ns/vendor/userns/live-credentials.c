@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /* Additional native credential entry points for the QEMU integration target. */
+#include "ns-guard.h"
 #include <linux/cred.h>
 #include <linux/security.h>
 #include <linux/slab.h>
@@ -12,6 +13,7 @@ extern struct kmem_cache *cred_jar;
 extern int install_thread_keyring_to_cred(struct cred *cred);
 int copy_creds(struct task_struct *p, unsigned long clone_flags)
 {
+	DS_GUARD_RETURN(-EAGAIN);
 	struct cred *new;
 	int ret;
 
@@ -73,6 +75,7 @@ error_put:
 
 struct cred *prepare_kernel_cred(struct task_struct *daemon)
 {
+	DS_GUARD_RETURN(NULL);
 	const struct cred *old;
 	struct cred *new;
 
@@ -123,6 +126,7 @@ error:
 /* Preserve the parent namespace when a child replaces its session keyring. */
 void ds_userns_key_change_session_keyring(struct callback_head *twork)
 {
+	DS_GUARD_HOLD();
 	const struct cred *old = current_cred();
 	struct cred *new = container_of(twork, struct cred, rcu);
 

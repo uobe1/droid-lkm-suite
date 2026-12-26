@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /* Android common fs/exec.c: restore unmapped set-ID rejection and mm ownership.
  * Local helpers are included because both target kernels inline them into begin_new_exec. */
+#include "ns-guard.h"
 #include <linux/kernel_read_file.h>
 #include <linux/slab.h>
 #include <linux/file.h>
@@ -362,6 +363,7 @@ static int bprm_creds_from_file(struct linux_binprm *bprm)
 
 void ds_userns_would_dump(struct linux_binprm *bprm, struct file *file)
 {
+	DS_GUARD_HOLD();
 	struct inode *inode = file_inode(file);
 	struct mnt_idmap *idmap = file_mnt_idmap(file);
 	if (inode_permission(idmap, inode, MAY_READ) < 0) {
@@ -383,6 +385,7 @@ void ds_userns_would_dump(struct linux_binprm *bprm, struct file *file)
 
 int ds_userns_begin_new_exec(struct linux_binprm * bprm)
 {
+	DS_GUARD_RETURN(-EAGAIN);
 	struct task_struct *me = current;
 	int retval;
 

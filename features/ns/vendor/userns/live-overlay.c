@@ -6,6 +6,7 @@
  * check; sb->s_user_ns and every later ownership test keep the mounter's
  * namespace, so the superblock is still child-owned.
  */
+#include "ns-guard.h"
 #include <linux/fs.h>
 #include <linux/fs_context.h>
 #include <linux/user_namespace.h>
@@ -16,6 +17,7 @@ int ds_userns_ovl_fill_super_original(struct super_block *,
 
 int ds_userns_ovl_fill_super(struct super_block *sb, struct fs_context *fc)
 {
+	DS_GUARD_RETURN(-EAGAIN);
 	struct user_namespace *saved = NULL;
 	int ret;
 

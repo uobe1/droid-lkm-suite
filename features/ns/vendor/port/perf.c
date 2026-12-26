@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /* Add namespace ownership while retaining the target kernel's perf implementation. */
+#include "ns-guard.h"
 #include <linux/perf_event.h>
 #include <linux/pid_namespace.h>
 #include <linux/hashtable.h>
@@ -22,6 +23,7 @@ struct perf_event *ds_perf_event_alloc(struct perf_event_attr *attr, int cpu,
 	struct task_struct *task, struct perf_event *leader, struct perf_event *parent,
 	perf_overflow_handler_t handler, void *context, int cgroup_fd)
 {
+	DS_GUARD_RETURN(ERR_PTR(-EAGAIN));
 	struct pid_namespace *ns = task_active_pid_ns(current);
 	struct ds_perf_ref *ref = NULL;
 	struct perf_event *event;
@@ -51,6 +53,7 @@ struct perf_event *ds_perf_event_alloc(struct perf_event_attr *attr, int cpu,
 
 void ds_perf_free_event_rcu(struct rcu_head *head)
 {
+	DS_GUARD_HOLD();
 	struct perf_event *event = container_of(head, struct perf_event, rcu_head);
 	struct ds_perf_ref *ref, *owned = NULL;
 	unsigned long flags;

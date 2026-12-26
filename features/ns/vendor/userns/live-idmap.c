@@ -10,6 +10,7 @@
  * used for the "same namespace" rejection and the stub put.
  */
 #define pr_fmt(fmt) "droidspaces_ns: " fmt
+#include "ns-guard.h"
 #include <linux/module.h>
 #include <linux/sched.h>
 #include <linux/file.h>
@@ -117,6 +118,7 @@ static struct user_namespace *ds_idmap_take(void)
 
 long ds_userns_mount_setattr(const struct pt_regs *regs)
 {
+	DS_GUARD_RETURN(-EAGAIN);
 	unsigned long uattr = regs->regs[3];
 	unsigned long usize = regs->regs[4];
 	struct user_namespace *ns = NULL;
@@ -142,6 +144,7 @@ long ds_userns_mount_setattr(const struct pt_regs *regs)
 
 struct mnt_idmap *ds_userns_alloc_mnt_idmap(struct user_namespace *userns)
 {
+	DS_GUARD_RETURN(ERR_PTR(-EAGAIN));
 	struct user_namespace *pending = ds_idmap_peek();
 
 	/*

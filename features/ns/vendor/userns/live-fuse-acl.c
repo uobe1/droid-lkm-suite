@@ -10,6 +10,7 @@
 /* FUSE user-namespace paths from the pinned android16-6.12 DDK.
  * Copyright (C) 2001-2008 Miklos Szeredi <miklos@szeredi.hu>
  */
+#include "ns-guard.h"
 #include "fs/fuse/fuse_i.h"
 #include <linux/file.h>
 #include <linux/slab.h>
@@ -190,6 +191,7 @@ static inline bool fuse_no_acl(const struct fuse_conn *fc,
 struct posix_acl *ds_userns_fuse_get_acl(struct mnt_idmap *idmap,
 			       struct dentry *dentry, int type)
 {
+	DS_GUARD_RETURN(ERR_PTR(-EAGAIN));
 	struct inode *inode = d_inode(dentry);
 	struct fuse_conn *fc = get_fuse_conn(inode);
 
@@ -201,6 +203,7 @@ struct posix_acl *ds_userns_fuse_get_acl(struct mnt_idmap *idmap,
 
 struct posix_acl *ds_userns_fuse_get_inode_acl(struct inode *inode, int type, bool rcu)
 {
+	DS_GUARD_RETURN(ERR_PTR(-EAGAIN));
 	struct fuse_conn *fc = get_fuse_conn(inode);
 
 	/*
@@ -218,6 +221,7 @@ struct posix_acl *ds_userns_fuse_get_inode_acl(struct inode *inode, int type, bo
 int ds_userns_fuse_set_acl(struct mnt_idmap *idmap, struct dentry *dentry,
 		 struct posix_acl *acl, int type)
 {
+	DS_GUARD_RETURN(-EAGAIN);
 	struct inode *inode = d_inode(dentry);
 	struct fuse_conn *fc = get_fuse_conn(inode);
 	const char *name;
@@ -306,6 +310,7 @@ static bool ds_child_fuse_acl(struct dentry *dentry)
 int ds_userns_fuse_do_set_acl(struct mnt_idmap *idmap, struct dentry *dentry,
 			     const char *name, const void *value, size_t size)
 {
+	DS_GUARD_RETURN(-EAGAIN);
 	struct posix_acl *acl = NULL;
 	int error;
 
@@ -324,6 +329,7 @@ int ds_userns_fuse_do_set_acl(struct mnt_idmap *idmap, struct dentry *dentry,
 ssize_t ds_userns_fuse_do_get_acl(struct mnt_idmap *idmap, struct dentry *dentry,
 				 const char *name, void *value, size_t size)
 {
+	DS_GUARD_RETURN(-EAGAIN);
 	struct posix_acl *acl;
 	ssize_t error;
 

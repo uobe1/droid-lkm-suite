@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /* From kernel/ucount.c: retain the native table while restoring namespace references. */
+#include "ns-guard.h"
 #include <linux/slab.h>
 #include <linux/cred.h>
 #include <linux/hash.h>
@@ -33,6 +34,7 @@ static inline bool get_ucounts_or_wrap(struct ucounts *ucounts)
 
 struct ucounts *alloc_ucounts(struct user_namespace *ns, kuid_t uid)
 {
+	DS_GUARD_RETURN(NULL);
 	struct hlist_head *hashent = ucounts_hashentry(ns, uid);
 	struct ucounts *ucounts, *new;
 	bool wrapped;
@@ -72,6 +74,7 @@ struct ucounts *alloc_ucounts(struct user_namespace *ns, kuid_t uid)
 
 void put_ucounts(struct ucounts *ucounts)
 {
+	DS_GUARD_HOLD();
 	unsigned long flags;
 
 	if (atomic_dec_and_lock_irqsave(&ucounts->count, &ucounts_lock, flags)) {
@@ -84,6 +87,7 @@ void put_ucounts(struct ucounts *ucounts)
 
 struct ucounts *get_ucounts(struct ucounts *ucounts)
 {
+	DS_GUARD_HOLD();
 	if (!get_ucounts_or_wrap(ucounts)) {
 		put_ucounts(ucounts);
 		ucounts = NULL;
@@ -108,6 +112,7 @@ static inline bool atomic_long_inc_below(atomic_long_t *v, long u)
 struct ucounts *inc_ucount(struct user_namespace *ns, kuid_t uid,
 			   enum ucount_type type)
 {
+	DS_GUARD_RETURN(NULL);
 	struct ucounts *ucounts, *iter, *bad;
 	struct user_namespace *tns;
 	ucounts = alloc_ucounts(ns, uid);
@@ -130,6 +135,7 @@ fail:
 
 void dec_ucount(struct ucounts *ucounts, enum ucount_type type)
 {
+	DS_GUARD_HOLD();
 	struct ucounts *iter;
 	for (iter = ucounts; iter; iter = iter->ns->ucounts) {
 		long dec = atomic_long_dec_if_positive(&iter->ucount[type]);
@@ -140,6 +146,7 @@ void dec_ucount(struct ucounts *ucounts, enum ucount_type type)
 
 long inc_rlimit_ucounts(struct ucounts *ucounts, enum rlimit_type type, long v)
 {
+	DS_GUARD_HOLD();
 	struct ucounts *iter;
 	long max = LONG_MAX;
 	long ret = 0;
@@ -157,6 +164,7 @@ long inc_rlimit_ucounts(struct ucounts *ucounts, enum rlimit_type type, long v)
 
 bool dec_rlimit_ucounts(struct ucounts *ucounts, enum rlimit_type type, long v)
 {
+	DS_GUARD_HOLD();
 	struct ucounts *iter;
 	long new = -1; /* Silence compiler warning */
 	for (iter = ucounts; iter; iter = iter->ns->ucounts) {
@@ -183,12 +191,14 @@ static void do_dec_rlimit_put_ucounts(struct ucounts *ucounts,
 
 void dec_rlimit_put_ucounts(struct ucounts *ucounts, enum rlimit_type type)
 {
+	DS_GUARD_HOLD();
 	do_dec_rlimit_put_ucounts(ucounts, NULL, type);
 }
 
 long inc_rlimit_get_ucounts(struct ucounts *ucounts, enum rlimit_type type,
 			    bool override_rlimit)
 {
+	DS_GUARD_HOLD();
 	/* Caller must hold a reference to ucounts */
 	struct ucounts *iter;
 	long max = LONG_MAX;
@@ -221,6 +231,7 @@ dec_unwind:
 
 bool is_rlimit_overlimit(struct ucounts *ucounts, enum rlimit_type type, unsigned long rlimit)
 {
+	DS_GUARD_HOLD();
 	struct ucounts *iter;
 	long max = rlimit;
 	if (rlimit > LONG_MAX)
@@ -238,9 +249,11 @@ bool is_rlimit_overlimit(struct ucounts *ucounts, enum rlimit_type type, unsigne
 /* Native callbacks were constant-folded to init_user_ns with USER_NS=n. */
 struct ctl_table_set *ds_userns_set_lookup(struct ctl_table_root *root)
 {
+	DS_GUARD_HOLD();
 	return &current_user_ns()->set;
 }
 int ds_userns_set_is_seen(struct ctl_table_set *set)
 {
+	DS_GUARD_HOLD();
 	return &current_user_ns()->set == set;
 }

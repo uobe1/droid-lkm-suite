@@ -28,6 +28,7 @@
  */
 
 /* Selected PID allocation/refcount functions; see ORIGIN. */
+#include "ns-guard.h"
 #include <linux/mm.h>
 #include <linux/export.h>
 #include <linux/slab.h>
@@ -55,6 +56,7 @@ extern int pid_max;
 
 void put_pid(struct pid *pid)
 {
+	DS_GUARD_HOLD();
 	struct pid_namespace *ns;
 
 	if (!pid)
@@ -69,6 +71,7 @@ void put_pid(struct pid *pid)
 
 void ds_delayed_put_pid(struct rcu_head *rhp)
 {
+	DS_GUARD_HOLD();
 	struct pid *pid = container_of(rhp, struct pid, rcu);
 	put_pid(pid);
 }

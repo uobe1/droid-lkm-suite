@@ -6,6 +6,7 @@
   See the file COPYING.
 */
 
+#include "ns-guard.h"
 #include "fs/fuse/fuse_i.h"
 
 #include <linux/pagemap.h>
@@ -47,6 +48,7 @@ void ds_fuse_conn_init(struct fuse_conn *fc, struct fuse_mount *fm,
 		    struct user_namespace *user_ns,
 		    const struct fuse_iqueue_ops *fiq_ops, void *fiq_priv)
 {
+	DS_GUARD_HOLD();
 	memset(fc, 0, sizeof(*fc));
 	spin_lock_init(&fc->lock);
 	spin_lock_init(&fc->bg_lock);
@@ -100,6 +102,7 @@ static void delayed_release(struct rcu_head *p)
 
 void ds_fuse_conn_put(struct fuse_conn *fc)
 {
+	DS_GUARD_HOLD();
 	if (refcount_dec_and_test(&fc->count)) {
 		struct fuse_iqueue *fiq = &fc->iq;
 		struct fuse_sync_bucket *bucket;

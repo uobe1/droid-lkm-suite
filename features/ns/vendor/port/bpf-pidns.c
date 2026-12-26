@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /* Copyright (c) 2020 Facebook; selected task_iter.c callbacks. */
+#include "ns-guard.h"
 #include <linux/bpf.h>
 #include <linux/pid_namespace.h>
 struct bpf_iter_seq_task_common {
@@ -11,6 +12,7 @@ struct bpf_iter_seq_task_common {
 
 int ds_bpf_init_seq_pidns(void *priv_data, struct bpf_iter_aux_info *aux)
 {
+	DS_GUARD_RETURN(-EAGAIN);
 	struct bpf_iter_seq_task_common *common = priv_data;
 
 	common->ns = get_pid_ns(task_active_pid_ns(current));
@@ -22,6 +24,7 @@ int ds_bpf_init_seq_pidns(void *priv_data, struct bpf_iter_aux_info *aux)
 
 void ds_bpf_fini_seq_pidns(void *priv_data)
 {
+	DS_GUARD_HOLD();
 	struct bpf_iter_seq_task_common *common = priv_data;
 
 	put_pid_ns(common->ns);

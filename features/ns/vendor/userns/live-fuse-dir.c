@@ -2,6 +2,7 @@
 /* FUSE user-namespace paths from the pinned android16-6.12 DDK.
  * Copyright (C) 2001-2008 Miklos Szeredi <miklos@szeredi.hu>
  */
+#include "ns-guard.h"
 #include "fs/fuse/fuse_i.h"
 #include <linux/file.h>
 #include <linux/slab.h>
@@ -75,6 +76,7 @@ static inline bool fuse_permissible_uidgid(struct fuse_conn *fc)
 
 bool fuse_allow_current_process(struct fuse_conn *fc)
 {
+	DS_GUARD_HOLD();
 	bool allow;
 
 	if (fc->allow_other)
@@ -118,6 +120,7 @@ static void fuse_setattr_fill(struct fuse_conn *fc, struct fuse_args *args,
 int fuse_do_setattr(struct mnt_idmap *idmap, struct dentry *dentry,
 		    struct iattr *attr, struct file *file)
 {
+	DS_GUARD_RETURN(-EAGAIN);
 	struct inode *inode = d_inode(dentry);
 	struct fuse_mount *fm = get_fuse_mount(inode);
 	struct fuse_conn *fc = fm->fc;
@@ -426,6 +429,7 @@ int get_create_ext(struct mnt_idmap *idmap,
 			  struct inode *dir, struct dentry *dentry,
 			  umode_t mode)
 {
+	DS_GUARD_RETURN(-EAGAIN);
 	struct fuse_conn *fc = get_fuse_conn_super(dentry->d_sb);
 	struct fuse_in_arg ext = { .size = 0, .value = NULL };
 	int err = 0;
@@ -537,6 +541,7 @@ int fuse_update_get_attr(struct mnt_idmap *idmap, struct inode *inode,
 				struct file *file, const struct path *path, struct kstat *stat,
 				u32 request_mask, unsigned int flags)
 {
+	DS_GUARD_RETURN(-EAGAIN);
 	struct fuse_inode *fi = get_fuse_inode(inode);
 	struct fuse_conn *fc = get_fuse_conn(inode);
 	int err = 0;
@@ -655,6 +660,7 @@ static int fuse_perm_getattr(struct inode *inode, int mask)
 int fuse_permission(struct mnt_idmap *idmap,
 			   struct inode *inode, int mask)
 {
+	DS_GUARD_RETURN(-EAGAIN);
 	struct fuse_conn *fc = get_fuse_conn(inode);
 	bool refreshed = false;
 	int err = 0;
@@ -729,6 +735,7 @@ int fuse_permission(struct mnt_idmap *idmap,
 int fuse_setattr(struct mnt_idmap *idmap, struct dentry *entry,
 			struct iattr *attr)
 {
+	DS_GUARD_RETURN(-EAGAIN);
 	struct inode *inode = d_inode(entry);
 	struct fuse_conn *fc = get_fuse_conn(inode);
 	struct file *file = (attr->ia_valid & ATTR_FILE) ? attr->ia_file : NULL;
@@ -804,6 +811,7 @@ int fuse_getattr(struct mnt_idmap *idmap,
 			const struct path *path, struct kstat *stat,
 			u32 request_mask, unsigned int flags)
 {
+	DS_GUARD_RETURN(-EAGAIN);
 	struct inode *inode = d_inode(path->dentry);
 	struct fuse_conn *fc = get_fuse_conn(inode);
 

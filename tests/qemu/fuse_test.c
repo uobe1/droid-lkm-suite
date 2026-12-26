@@ -4,6 +4,7 @@
  * Hand-rolled protocol so the test needs no libfuse or musl toolchain.
  */
 #define _GNU_SOURCE
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <sched.h>
@@ -19,6 +20,7 @@
 #include <sys/types.h>
 #include <sys/uio.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 
 #define MNT "/mnt/fusetest"
@@ -162,6 +164,36 @@ struct fuse_dirent {
 #define FUSE_NAME_OFFSET offsetof(struct fuse_dirent, name)
 
 static const char file_data[] = "hello\n";
+
+static int hammer_mode;
+static volatile sig_atomic_t stop_flag;
+
+static void on_stop(int sig)
+{
+	(void)sig;
+	stop_flag = 1;
+}
+
+static void install_stop_handler(void)
+{
+	struct sigaction sa;
+
+	memset(&sa, 0, sizeof(sa));
+	sa.sa_handler = on_stop;
+	sigemptyset(&sa.sa_mask);
+	sa.sa_flags = 0;
+	sigaction(SIGTERM, &sa, NULL);
+	sigaction(SIGINT, &sa, NULL);
+}
+
+static int fail_hammer(const char *why)
+{
+	if (hammer_mode) {
+		printf("DNSK_FUSE_HAMMER_FAIL %s\n", why);
+		fflush(stdout);
+	}
+	return 1;
+}
 
 static int write_str(const char *path, const char *value)
 {
@@ -370,56 +402,81 @@ static int map_id(const char *file, const char *setgroups, unsigned int id)
 	return write_str(file, map);
 }
 
-int main(void)
+int main(int argc, char **argv)
 {
 	char opts[128], buf[32] = {0};
 	int fd, pipefd[2], i, ret;
 	uid_t outer_uid = getuid();
 	gid_t outer_gid = getgid();
 	pid_t pid;
+	int hammer_secs = 0;
+
+	if (argc > 1) {
+		if (strcmp(argv[1], "--hammer") || argc < 3) {
+			fprintf(stderr, "usage: %s [--hammer <seconds>]\n",
+				argv[0]);
+			return 2;
+		}
+		hammer_mode = 1;
+		hammer_secs = atoi(argv[2]);
+		if (hammer_secs <= 0)
+			hammer_secs = 30;
+	}
+	if (hammer_mode)
+		install_stop_handler();
 
 	if (access("/dev/fuse", F_OK) < 0) {
 		if (mknod("/dev/fuse", S_IFCHR | 0666, makedev(10, 229)) < 0) {
 			perror("mknod /dev/fuse");
-			return 1;
+			return fail_hammer("mknod");
 		}
 	}
 
 	if (mkdir(MNT, 0755) < 0 && errno != EEXIST) {
 		perror("fuse mkdir");
-		return 1;
+		return fail_hammer("mkdir");
 	}
 
 	if (unshare(CLONE_NEWUSER) < 0) {
 		perror("fuse unshare user");
-		return 1;
+		return fail_hammer("unshare_user");
 	}
 	if (map_id("/proc/self/uid_map", "/proc/self/setgroups", outer_uid) < 0 ||
 	    map_id("/proc/self/gid_map", NULL, outer_gid) < 0) {
 		perror("fuse id map");
-		return 1;
+		return fail_hammer("id_map");
 	}
 	if (unshare(CLONE_NEWNS) < 0) {
 		perror("fuse unshare mount");
-		return 1;
+		return fail_hammer("unshare_mount");
 	}
 
 	fd = open("/dev/fuse", O_RDWR);
 	if (fd < 0) {
 		perror("open /dev/fuse");
-		return 1;
+		return fail_hammer("open_fuse");
 	}
 
 	if (pipe(pipefd) < 0) {
 		perror("fuse pipe");
-		return 1;
+		return fail_hammer("pipe");
 	}
 	pid = fork();
 	if (pid < 0) {
 		perror("fuse fork");
-		return 1;
+		return fail_hammer("fork");
 	}
 	if (pid == 0) {
+		/*
+		 * Keep serving requests until the parent finishes its current
+		 * FUSE operation and unmounts; the parent kills us with SIGKILL
+		 * after umount.  Exiting here on the gate's killall SIGTERM
+		 * would leave the parent blocked on an unanswered request.
+		 */
+		if (hammer_mode) {
+			signal(SIGTERM, SIG_IGN);
+			signal(SIGINT, SIG_IGN);
+		}
 		close(pipefd[1]);
 		_exit(serve_loop(fd, pipefd[0]));
 	}
@@ -462,6 +519,42 @@ int main(void)
 	}
 	close(ret);
 
+	if (hammer_secs > 0) {
+		unsigned long loops = 0;
+		time_t started = time(NULL);
+
+		printf("DNSK_FUSE_HAMMER_START secs=%d\n", hammer_secs);
+		fflush(stdout);
+		while (!stop_flag) {
+			struct stat st;
+			struct dirent *de;
+			char hbuf[16];
+			DIR *dir;
+			int hfd;
+
+			if (time(NULL) - started >= hammer_secs)
+				break;
+			hfd = open(MNT "/hello", O_RDONLY);
+			if (hfd >= 0) {
+				(void)read(hfd, hbuf, sizeof(hbuf));
+				close(hfd);
+			}
+			(void)stat(MNT "/hello", &st);
+			(void)access(MNT "/hello", R_OK);
+			(void)chmod(MNT "/hello", 0644);
+			dir = opendir(MNT);
+			if (dir) {
+				while ((de = readdir(dir)) != NULL)
+					;
+				closedir(dir);
+			}
+			loops++;
+			usleep(1000);
+		}
+		printf("DNSK_FUSE_HAMMER_DONE loops=%lu\n", loops);
+		fflush(stdout);
+	}
+
 	if (umount2(MNT, 0) < 0 && umount2(MNT, MNT_DETACH) < 0) {
 		perror("fuse umount");
 		goto fail;
@@ -476,5 +569,5 @@ fail_umount:
 fail:
 	kill(pid, SIGKILL);
 	waitpid(pid, NULL, 0);
-	return 1;
+	return fail_hammer("fuse_operation");
 }

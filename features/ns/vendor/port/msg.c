@@ -23,6 +23,7 @@
  * Pavel Emelianov <xemul@openvz.org>
  */
 
+#include "ns-guard.h"
 #include <linux/capability.h>
 #include <linux/msg.h>
 #include <linux/spinlock.h>
@@ -315,6 +316,7 @@ long ksys_msgget(key_t key, int msgflg)
 
 SYSCALL_DEFINE2(ds_msgget, key_t, key, int, msgflg)
 {
+	DS_GUARD_RETURN(-EAGAIN);
 	return ksys_msgget(key, msgflg);
 }
 
@@ -640,6 +642,7 @@ static long ksys_msgctl(int msqid, int cmd, struct msqid_ds __user *buf, int ver
 
 SYSCALL_DEFINE3(ds_msgctl, int, msqid, int, cmd, struct msqid_ds __user *, buf)
 {
+	DS_GUARD_RETURN(-EAGAIN);
 	return ksys_msgctl(msqid, cmd, buf, IPC_64);
 }
 

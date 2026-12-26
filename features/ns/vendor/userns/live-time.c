@@ -4,6 +4,7 @@
  * Author: Dmitry Safonov <dima@arista.com>
  */
 
+#include "ns-guard.h"
 #include <linux/time_namespace.h>
 #include <linux/user_namespace.h>
 #include <linux/sched/signal.h>
@@ -98,6 +99,7 @@ fail:
 struct time_namespace *ds_userns_copy_time_ns(unsigned long flags,
 	struct user_namespace *user_ns, struct time_namespace *old_ns)
 {
+	DS_GUARD_RETURN(ERR_PTR(-EAGAIN));
 	if (!(flags & CLONE_NEWTIME))
 		return get_time_ns(old_ns);
 
@@ -106,6 +108,7 @@ struct time_namespace *ds_userns_copy_time_ns(unsigned long flags,
 
 void ds_userns_free_time_ns(struct time_namespace *ns)
 {
+	DS_GUARD_HOLD();
 	dec_time_namespaces(ns->ucounts);
 	put_user_ns(ns->user_ns);
 	ns_free_inum(&ns->ns);
@@ -120,11 +123,13 @@ static struct time_namespace *to_time_ns(struct ns_common *ns)
 
 void ds_userns_timens_put(struct ns_common *ns)
 {
+	DS_GUARD_HOLD();
 	put_time_ns(to_time_ns(ns));
 }
 
 int ds_userns_timens_install(struct nsset *nsset, struct ns_common *new)
 {
+	DS_GUARD_RETURN(-EAGAIN);
 	struct nsproxy *nsproxy = nsset->nsproxy;
 	struct time_namespace *ns = to_time_ns(new);
 
@@ -147,6 +152,7 @@ int ds_userns_timens_install(struct nsset *nsset, struct ns_common *new)
 
 void ds_userns_timens_on_fork(struct nsproxy *nsproxy, struct task_struct *tsk)
 {
+	DS_GUARD_HOLD();
 	struct ns_common *nsc = &nsproxy->time_ns_for_children->ns;
 	struct time_namespace *ns = to_time_ns(nsc);
 

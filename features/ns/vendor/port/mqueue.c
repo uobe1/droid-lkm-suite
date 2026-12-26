@@ -13,6 +13,7 @@
  * This file is released under the GPL.
  */
 
+#include "ns-guard.h"
 #include <linux/capability.h>
 #include <linux/init.h>
 #include <linux/pagemap.h>
@@ -948,6 +949,7 @@ out_putname:
 SYSCALL_DEFINE4(ds_mq_open, const char __user *, u_name, int, oflag, umode_t, mode,
 		struct mq_attr __user *, u_attr)
 {
+	DS_GUARD_RETURN(-EAGAIN);
 	struct mq_attr attr;
 	if (u_attr && copy_from_user(&attr, u_attr, sizeof(struct mq_attr)))
 		return -EFAULT;
@@ -957,6 +959,7 @@ SYSCALL_DEFINE4(ds_mq_open, const char __user *, u_name, int, oflag, umode_t, mo
 
 SYSCALL_DEFINE1(ds_mq_unlink, const char __user *, u_name)
 {
+	DS_GUARD_RETURN(-EAGAIN);
 	int err;
 	struct filename *name;
 	struct dentry *dentry;
@@ -1461,6 +1464,7 @@ free_skb:
 SYSCALL_DEFINE2(ds_mq_notify, mqd_t, mqdes,
 		const struct sigevent __user *, u_notification)
 {
+	DS_GUARD_RETURN(-EAGAIN);
 	struct sigevent n, *p = NULL;
 	if (u_notification) {
 		if (copy_from_user(&n, u_notification, sizeof(struct sigevent)))
@@ -1518,6 +1522,7 @@ SYSCALL_DEFINE3(ds_mq_getsetattr, mqd_t, mqdes,
 		const struct mq_attr __user *, u_mqstat,
 		struct mq_attr __user *, u_omqstat)
 {
+	DS_GUARD_RETURN(-EAGAIN);
 	int ret;
 	struct mq_attr mqstat, omqstat;
 	struct mq_attr *new = NULL, *old = NULL;

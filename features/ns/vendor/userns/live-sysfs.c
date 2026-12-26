@@ -9,6 +9,7 @@
  * Please see Documentation/filesystems/sysfs.rst for more information.
  */
 
+#include "ns-guard.h"
 #include <linux/fs.h>
 #include <linux/magic.h>
 #include <linux/mount.h>
@@ -24,6 +25,7 @@ extern struct kernfs_node *sysfs_root_kn;
 extern const struct fs_context_operations sysfs_fs_context_ops;
 int ds_userns_sysfs_init_fs_context(struct fs_context *fc)
 {
+	DS_GUARD_RETURN(-EAGAIN);
 	struct kernfs_fs_context *kfc;
 	struct net *netns;
 

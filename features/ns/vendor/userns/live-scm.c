@@ -5,6 +5,7 @@
  *              Alignment and value checking mods by Craig Metz
  */
 
+#include "ns-guard.h"
 #include <linux/module.h>
 #include <linux/signal.h>
 #include <linux/capability.h>
@@ -129,6 +130,7 @@ static int scm_fp_copy(struct cmsghdr *cmsg, struct scm_fp_list **fplp)
 
 int ds_userns_scm_send(struct socket *sock, struct msghdr *msg, struct scm_cookie *p)
 {
+	DS_GUARD_RETURN(-EAGAIN);
 	const struct proto_ops *ops = READ_ONCE(sock->ops);
 	struct cmsghdr *cmsg;
 	int err;

@@ -14,18 +14,32 @@ Vendored Droidspaces-LKM 6.12 PID/IPC namespace implementation.
   then wait the `ds_ns_inflight` counter to zero) and only then restores the
   hooks and frees code.  The drain has no timeout escape: while callers remain
   it logs the count periodically and keeps waiting, because `module_exit`
-  cannot veto unload.  Every sleep-capable entry takes a `try_module_get()`
-  reference, so a bare `rmmod` answers `EAGAIN` while a caller is still inside
+  cannot veto unload.  Every installed hook replacement (inline hooks, syscall
+  slots, callbacks, and the `/proc/*/ns` operations) enters the shared
+  accounting through the cleanup macros in `vendor/ns-guard.h` (or the paired
+  legacy `ds_ns_enter`/`ds_ns_leave` or `ds_ns_hold`/`ds_ns_unhold` calls):
+  `DS_GUARD_RETURN`/`DS_GUARD_VOID` take a `try_module_get()` reference and
+  fail closed once quiesce starts, while `DS_GUARD_HOLD` tracks paths that must
+  run to completion (RCU/workqueue callbacks, refcount/namespace release, exec
+  updates, and pure idmapping/capability/ownership/limit checks).  A bare
+  `rmmod` therefore answers `EAGAIN` while any guarded caller is still inside
   module text -- `stop_machine()`/`synchronize_rcu()` alone cannot see a task
-  parked in a blocking SYSVIPC/mqueue syscall or the `do_exit` body.  Leftover
-  per-task IPC state is inert heap and is reported, not WARNed, on unload.
+  parked in a blocking socket receive, overlay/mount path, or `do_exit` body.
+  `tests/host/test_ns_hook_unload_guards.py` enumerates every installed
+  replacement in `port/hooks.c` and fails if a new entry lacks a guard or an
+  explicit exemption rationale.  Leftover per-task IPC state is inert heap and
+  is reported, not WARNed, on unload.
 - **Unload completion (E5) is proven in QEMU, not on the device.** The
-  concurrent gate keeps ns entry points busy, gets `EAGAIN` while callers are
-  in flight, then unloads `dnsk_ns` and every other module with no
-  WARN/Oops/panic once the load stops. The module refcount left after the load
-  stops is the deferred free of the last PID namespace; it reaches zero and
-  the unload proceeds. A device `rmmod dnsk_ns` panicked earlier, and the
-  device rerun is still pending, so do not claim device-verified unload.
+  concurrent gate keeps representative guarded families busy (unshare/fork,
+  unix stream/datagram and netlink sockets, tmpfs mount/umount, `/proc` stat
+  and namespace reads, and FUSE open/stat/access/chmod/readdir traffic), gets
+  `EAGAIN` while callers are in flight, then unloads `dnsk_ns` and every other
+  module with no WARN/Oops/panic once the load stops. The module refcount left
+  after the load stops is the deferred free of the last PID namespace; it
+  reaches zero and the unload proceeds. The expanded workload set requires a
+  fresh QEMU run to evidence its coverage; a device `rmmod dnsk_ns` panicked
+  earlier, and the device rerun is still pending, so do not claim
+  device-verified unload.
 
 Pre-existing tasks and pidfd setns: with `CONFIG_SYSVIPC=n` the kernel's
 `init_nsproxy.ipc_ns` is NULL by construction (its initializer is guarded by

@@ -2,6 +2,7 @@
 /* Common capabilities, needed by capability.o.
  */
 
+#include "ns-guard.h"
 #include <linux/capability.h>
 #include <linux/audit.h>
 #include <linux/init.h>
@@ -112,6 +113,7 @@ int ds_userns_get_vfs_caps_from_disk(struct mnt_idmap *idmap,
 			   const struct dentry *dentry,
 			   struct cpu_vfs_cap_data *cpu_caps)
 {
+	DS_GUARD_RETURN(-EAGAIN);
 	struct inode *inode = d_backing_inode(dentry);
 	__u32 magic_etc;
 	int size;
@@ -360,6 +362,7 @@ static inline bool nonroot_raised_pE(struct cred *new, const struct cred *old,
  */
 int ds_userns_cap_bprm_creds_from_file(struct linux_binprm *bprm, const struct file *file)
 {
+	DS_GUARD_RETURN(-EAGAIN);
 	/* Process setpcap binaries and capabilities for uid 0 */
 	const struct cred *old = current_cred();
 	struct cred *new = bprm->cred;
@@ -489,6 +492,7 @@ static inline void cap_emulate_setxuid(struct cred *new, const struct cred *old)
  */
 int ds_userns_cap_task_fix_setuid(struct cred *new, const struct cred *old, int flags)
 {
+	DS_GUARD_RETURN(-EAGAIN);
 	switch (flags) {
 	case LSM_SETID_RE:
 	case LSM_SETID_ID:
@@ -561,6 +565,7 @@ int ds_userns_cap_inode_getsecurity(struct mnt_idmap *idmap,
 			  struct inode *inode, const char *name, void **buffer,
 			  bool alloc)
 {
+	DS_GUARD_RETURN(-EAGAIN);
 	int size;
 	kuid_t kroot;
 	vfsuid_t vfsroot;
@@ -709,6 +714,7 @@ static bool validheader(size_t size, const struct vfs_cap_data *cap)
 int ds_userns_cap_convert_nscap(struct mnt_idmap *idmap, struct dentry *dentry,
 		      const void **ivalue, size_t size)
 {
+	DS_GUARD_RETURN(-EAGAIN);
 	struct vfs_ns_cap_data *nscap;
 	uid_t nsrootid;
 	const struct vfs_cap_data *cap = *ivalue;

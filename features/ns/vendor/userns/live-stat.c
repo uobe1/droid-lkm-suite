@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0
 /* arm64 stat/statx result conversion from Android common fs/stat.c. */
+#include "ns-guard.h"
 #include <linux/fs.h>
 #include <linux/cred.h>
 #include <linux/user_namespace.h>
@@ -51,6 +52,7 @@ static int ds_userns_cp_new_stat(struct kstat *stat, struct stat __user *statbuf
 
 int ds_userns_cp_statx(const struct kstat *stat, struct statx __user *buffer)
 {
+	DS_GUARD_RETURN(-EAGAIN);
 	struct statx tmp;
 
 	memset(&tmp, 0, sizeof(tmp));
@@ -95,6 +97,7 @@ int ds_userns_cp_statx(const struct kstat *stat, struct statx __user *buffer)
 SYSCALL_DEFINE4(ds_newfstatat, int, dfd, const char __user *, filename,
 		struct stat __user *, statbuf, int, flag)
 {
+	DS_GUARD_RETURN(-EAGAIN);
 	struct kstat stat;
 	int error;
 
@@ -107,6 +110,7 @@ SYSCALL_DEFINE4(ds_newfstatat, int, dfd, const char __user *, filename,
 
 SYSCALL_DEFINE2(ds_newfstat, unsigned int, fd, struct stat __user *, statbuf)
 {
+	DS_GUARD_RETURN(-EAGAIN);
 	struct kstat stat;
 	int error = vfs_fstat(fd, &stat);
 

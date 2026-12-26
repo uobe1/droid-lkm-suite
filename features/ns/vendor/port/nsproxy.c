@@ -9,6 +9,7 @@
  *             Pavel Emelianov <xemul@openvz.org>
  */
 
+#include "ns-guard.h"
 #include <linux/slab.h>
 #include "ipc-backend.h"
 #include <linux/export.h>
@@ -599,6 +600,7 @@ static void commit_nsset(struct nsset *nsset)
 
 SYSCALL_DEFINE2(ds_setns, int, fd, int, flags)
 {
+	DS_GUARD_RETURN(-EAGAIN);
 	struct fd f = fdget(fd);
 	struct ns_common *ns = NULL;
 	struct nsset nsset = {};

@@ -12,6 +12,7 @@
  * management can be a bitch. See 'mm/memory.c': 'copy_page_range()'
  */
 
+#include "ns-guard.h"
 #include <linux/anon_inodes.h>
 #include <linux/slab.h>
 #include <linux/sched/autogroup.h>
@@ -460,5 +461,6 @@ int ds_ksys_unshare(unsigned long unshare_flags)
 
 SYSCALL_DEFINE1(ds_unshare, unsigned long, unshare_flags)
 {
+	DS_GUARD_RETURN(-EAGAIN);
 	return ds_ksys_unshare(unshare_flags);
 }

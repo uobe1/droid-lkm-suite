@@ -2,6 +2,7 @@
 /* FUSE user-namespace paths from the pinned android16-6.12 DDK.
  * Copyright (C) 2001-2008 Miklos Szeredi <miklos@szeredi.hu>
  */
+#include "ns-guard.h"
 #include "fs/fuse/fuse_i.h"
 #include <linux/file.h>
 #include <linux/slab.h>
@@ -53,6 +54,7 @@ static const struct fs_parameter_spec fuse_fs_parameters[] = {
 
 int ds_userns_fuse_parse_param(struct fs_context *fsc, struct fs_parameter *param)
 {
+	DS_GUARD_RETURN(-EAGAIN);
 	struct fs_parse_result result;
 	struct fuse_fs_context *ctx = fsc->fs_private;
 	int opt;
@@ -176,6 +178,7 @@ int ds_userns_fuse_parse_param(struct fs_context *fsc, struct fs_parameter *para
 }
 int ds_userns_fuse_show_options(struct seq_file *m, struct dentry *root)
 {
+	DS_GUARD_RETURN(-EAGAIN);
 	struct super_block *sb = root->d_sb;
 	struct fuse_conn *fc = get_fuse_conn_super(sb);
 
@@ -243,6 +246,7 @@ static int fuse_test_super(struct super_block *sb, struct fs_context *fsc)
 }
 int ds_userns_fuse_get_tree(struct fs_context *fsc)
 {
+	DS_GUARD_RETURN(-EAGAIN);
 	struct fuse_fs_context *ctx = fsc->fs_private;
 	struct fuse_dev *fud;
 	struct fuse_conn *fc;

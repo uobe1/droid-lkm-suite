@@ -7,6 +7,7 @@
  * dropped by us because the native finish_mount_kattr() put_user_ns() stub
  * cannot.
  */
+#include "ns-guard.h"
 #include <linux/fs.h>
 #include <linux/fs_context.h>
 #include <linux/mnt_idmapping.h>
@@ -27,6 +28,7 @@ int ds_userns_do_mount_setattr_original(struct path *, struct mount_kattr *);
 
 int ds_userns_do_mount_setattr(struct path *path, struct mount_kattr *kattr_raw)
 {
+	DS_GUARD_RETURN(-EAGAIN);
 	struct ds_mount_kattr *kattr = (void *)kattr_raw;
 	struct user_namespace *pending = ds_idmap_peek();
 	struct user_namespace *saved = NULL;

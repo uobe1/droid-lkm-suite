@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0
+#include "ns-guard.h"
 #include <linux/anon_inodes.h>
 #include <linux/file.h>
 #include <linux/fs.h>
@@ -24,6 +25,7 @@
 
 long ds_pidfd_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
 {
+	DS_GUARD_RETURN(-EAGAIN);
 	struct task_struct *task __free(put_task) = NULL;
 	struct nsproxy *nsp __free(put_nsproxy) = NULL;
 	struct pid *pid = pidfd_pid(file);

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 /* Receive paths from net/unix/af_unix.c with USER_NS mapping enabled. */
+#include "ns-guard.h"
 #include <linux/kernel.h>
 #include <linux/signal.h>
 #include <linux/sched/signal.h>
@@ -119,6 +120,7 @@ static void unix_copy_addr(struct msghdr *msg, struct sock *sk)
 int ds_userns_unix_dgram_recvmsg(struct sock *sk, struct msghdr *msg, size_t size,
 			 int flags)
 {
+	DS_GUARD_RETURN(-EAGAIN);
 	struct scm_cookie scm;
 	struct socket *sock = sk->sk_socket;
 	struct unix_sock *u = unix_sk(sk);
@@ -385,6 +387,7 @@ unlock:
 int ds_userns_unix_stream_read_generic(struct unix_stream_read_state *state,
 				    bool freezable)
 {
+	DS_GUARD_RETURN(-EAGAIN);
 	int noblock = state->flags & MSG_DONTWAIT;
 	struct socket *sock = state->socket;
 	struct msghdr *msg = state->msg;
@@ -586,6 +589,7 @@ out:
 int ds_userns_unix_dgram_recvmsg_entry(struct socket *sock, struct msghdr *msg, size_t size,
 			      int flags)
 {
+	DS_GUARD_RETURN(-EAGAIN);
 	struct sock *sk = sock->sk;
 
 #ifdef CONFIG_BPF_SYSCALL
@@ -601,6 +605,7 @@ int ds_userns_unix_dgram_recvmsg_entry(struct socket *sock, struct msghdr *msg, 
 int ds_userns_unix_seqpacket_recvmsg(struct socket *sock, struct msghdr *msg,
 				  size_t size, int flags)
 {
+	DS_GUARD_RETURN(-EAGAIN);
 	struct sock *sk = sock->sk;
 
 	if (READ_ONCE(sk->sk_state) != TCP_ESTABLISHED)
