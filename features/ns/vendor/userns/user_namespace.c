@@ -21,6 +21,9 @@
 #include <linux/fs_struct.h>
 #include <linux/bsearch.h>
 #include <linux/sort.h>
+#include <linux/delay.h>
+#include <linux/jiffies.h>
+#include <linux/workqueue.h>
 #include "ns-guard.h"
 #include "test.h"
 
@@ -1436,6 +1439,33 @@ void ds_userns_core_drain(void)
 {
 	/* Private credential RCU callbacks may enqueue namespace destruction. */
 	rcu_barrier();
+	flush_workqueue(userns_workqueue);
+}
+
+/*
+ * The superblock/credential/FUSE teardown callbacks run in RCU, system_wq,
+ * and userns_workqueue contexts and release module-owned user namespace
+ * references.  Flush those callbacks while the replacements are still
+ * installed; after restoring the hooks the native !USER_NS stubs would never
+ * drop the reference and live_namespaces would never reach zero.
+ */
+void ds_userns_pre_restore_drain(void)
+{
+	unsigned long next_log = jiffies + 10 * HZ;
+
+	while (atomic_read(&live_namespaces) != 0) {
+		rcu_barrier();
+		flush_workqueue(system_wq);
+		flush_workqueue(userns_workqueue);
+		if (!atomic_read(&live_namespaces))
+			break;
+		if (time_after(jiffies, next_log)) {
+			pr_err("%d user namespace(s) still live, waiting\n",
+			       atomic_read(&live_namespaces));
+			next_log = jiffies + 10 * HZ;
+		}
+		msleep(10);
+	}
 	flush_workqueue(userns_workqueue);
 }
 

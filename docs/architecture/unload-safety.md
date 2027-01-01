@@ -143,8 +143,13 @@ trampoline 提供在途门控
    新增一项而没有守卫时, `tests/host/test_ns_hook_unload_guards.py` 会解析
    `hooks.c` 与 vendored 函数体并失败 (只有带非空理由的显式豁免清单才允许放行);
 4. `ds_ns_quiesce()`: 置 `ds_ns_quiescing` 挡住所有可拒绝入口 → `synchronize_rcu()`
-   → `wait_event_timeout` 等 `ds_ns_inflight` 归零; 只有它为 0 才 `ds_hooks_uninstall()`
-   逆序还原并随后 `rcu_barrier()`/`flush_work()`. 还原后所有入口已是内核原生,
+   → `wait_event_timeout` 等 `ds_ns_inflight` 归零; 当 `DS_USERNS_LIVE` 打开时,
+   随后在 hook 仍安装的窗口内运行 `ds_userns_pre_restore_drain()`, 反复
+   `rcu_barrier()`、`flush_workqueue(system_wq)`、`flush_workqueue(userns_workqueue)`
+   直到 `live_namespaces` 归零. 待执行的 superblock/FUSE/credential 销毁回调
+   仍会走模块替换体归还 user namespace 引用; 若先还原 hook, 内核原生
+   `!USER_NS` stub 会让这些引用永不释放. 之后才 `ds_hooks_uninstall()` 逆序
+   还原并随后 `rcu_barrier()`/`flush_work()`. 还原后所有入口已是内核原生,
    再补一次 `ds_ns_drain()` 收掉极窄窗口里新起的 `DS_GUARD_HOLD` 调用;
 5. `ds_ipc_backend_exit()` 不再对残留 per-task 状态 `WARN_ON`: 这些对象是
    `kzalloc` 堆内存, 卸载后无人再查表, 属于惰性遗留, 只 `pr_info` 报数.

@@ -211,6 +211,14 @@ static void __exit ds_port_exit(void)
 	dnsk_ns_core_unregister();
 	/* Clear the backfilled pointers while the hooks can still fail closed. */
 	ds_ipc_backfill_restore();
+#ifdef DS_USERNS_LIVE
+	/*
+	 * Pending superblock/FUSE/credential teardown callbacks drop the
+	 * user namespace references; run them while the module replacements
+	 * are still installed so the native !USER_NS stubs cannot strand them.
+	 */
+	ds_userns_pre_restore_drain();
+#endif
 	while ((ret = ds_hooks_uninstall()) != 0) {
 		pr_err("hook teardown failed: %d, retrying\n", ret);
 		msleep(1000);

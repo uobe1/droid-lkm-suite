@@ -38,7 +38,13 @@ Vendored Droidspaces-LKM 6.12 PID/IPC namespace implementation.
   `EAGAIN` while callers are in flight, then unloads `dnsk_ns` and every other
   module with no WARN/Oops/panic once the load stops. The module refcount left
   after the load stops is the deferred free of the last PID namespace; it
-  reaches zero and the unload proceeds. The expanded workload set requires a
+  reaches zero and the unload proceeds. While `DS_USERNS_LIVE` is active,
+  unload also runs `ds_userns_pre_restore_drain()` before restoring hooks:
+  `rcu_barrier()` and flushes of `system_wq` and `userns_workqueue` repeat
+  until `live_namespaces` reaches zero, so pending superblock, FUSE, and
+  credential teardown callbacks still run through the module replacements;
+  the native `!USER_NS` stubs would otherwise strand those references. The
+  expanded workload set requires a
   fresh QEMU run to evidence its coverage; a device `rmmod dnsk_ns` panicked
   earlier, and the device rerun is still pending, so do not claim
   device-verified unload.

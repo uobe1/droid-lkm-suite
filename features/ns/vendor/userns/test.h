@@ -9,6 +9,7 @@ void ds_userns_uts_exit(void);
 int ds_userns_uts_live(void);
 int ds_userns_core_init(void);
 void ds_userns_core_drain(void);
+void ds_userns_pre_restore_drain(void);
 int ds_userns_core_live(void);
 void ds_userns_core_exit(void);
 #endif

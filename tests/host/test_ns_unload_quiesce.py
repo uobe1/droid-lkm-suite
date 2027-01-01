@@ -48,6 +48,9 @@ MQUEUE_C = PORT / "mqueue.c"
 SEM_C = PORT / "sem.c"
 SHM_C = PORT / "shm.c"
 CORE_HOOK_C = ROOT / "core" / "dnsk_hook_api.c"
+USER_NS_C = (
+    ROOT / "features" / "ns" / "vendor" / "userns" / "user_namespace.c"
+)
 
 
 # --------------------------------------------------------------------------
@@ -346,14 +349,28 @@ class UnloadSourceGuardTest(unittest.TestCase):
     def test_port_exit_quiesces_before_unhook(self):
         body = self.main[self.main.index("static void __exit ds_port_exit"):]
         i_q = body.index("ds_ns_quiesce(")
+        i_userns = body.index("ds_userns_pre_restore_drain(")
         i_unhook = body.index("ds_hooks_uninstall(")
         i_backend = body.index("ds_ipc_backend_exit(")
-        self.assertLess(i_q, i_unhook,
-                        "quiesce must run before hooks are removed")
+        self.assertLess(i_q, i_userns,
+                        "quiesce must run before the userns teardown drain")
+        self.assertLess(i_userns, i_unhook,
+                        "deferred userns teardown must run while hooks are active")
         self.assertLess(i_unhook, i_backend,
                         "IPCs teardown must follow the hook restore")
         # The old "warn and keep dismantling" gate must be gone.
         self.assertNotIn("unloading with live namespaces", self.main)
+
+    def test_userns_pre_restore_drain_waits_for_callbacks(self):
+        src = USER_NS_C.read_text()
+        start = src.index("void ds_userns_pre_restore_drain(void)")
+        drain = src[start:src.index("\n}\n", start) + 3]
+        self.assertIn("while (atomic_read(&live_namespaces) != 0)", drain)
+        self.assertIn("rcu_barrier()", drain)
+        self.assertIn("flush_workqueue(system_wq)", drain)
+        self.assertIn("flush_workqueue(userns_workqueue)", drain)
+        self.assertIn("msleep(10)", drain)
+        self.assertIn("pr_err", drain)
 
     def test_port_exit_has_no_fail_open_branch(self):
         body = self.main[self.main.index("static void __exit ds_port_exit"):]
