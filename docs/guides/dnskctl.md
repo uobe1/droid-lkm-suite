@@ -25,10 +25,14 @@
 |---|---|
 | `preflight [feature]` | 跑设备侧预检, 默认 `core` |
 | `load <feature>` | 加载一个 feature(幂等, 重复调用不报错) |
-| `unload <feature>` | 安全卸载: 查引用, 查依赖, 卸载后复验 |
+| `unload <feature>` | 尝试卸载: 查引用, 查依赖, 卸载后复验; 有在途守卫调用或常驻系统线程占用时返回 `EAGAIN` |
 | `start-all [--json]` | 按依赖顺序加载全部随包模块 |
 | `stop-all [--json]` | 先卸 feature 再卸 core, 每步复验 |
 | `profile <name>` | 加载一个命名 profile |
+
+当前没有真实热卸载/热重载路径.
+真机上阻塞在受守卫的 userns unix/netlink 接收 hook 内的常驻系统线程会持有模块引用, `dnskctl unload ns` 返回 `EAGAIN` 而无法完成卸载.
+QEMU 在测试负载停止后的卸载结果不代表真机热重载.
 
 `load` 与 `unload` 的后端由 `DNSK_LOADER` 选择, 两者始终一致:
 

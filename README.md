@@ -19,7 +19,6 @@
 dnskctl probe            # 看看这台设备缺什么
 dnskctl load ns          # 加载一个 feature
 dnskctl monitor          # 实时看各模块状态
-dnskctl start-all        # 或者一次全开
 ```
 
 ## 实现分两类
@@ -34,6 +33,7 @@ dnskctl start-all        # 或者一次全开
 
 当前 `ns`, `devtmpfs`, `tmpfsx`, `cgpids`(native 后端), `ipset`, `netfilter`
 都是 **O**; 只有 `cgpids` 的 `native=0` 虚拟控制器是 **V**(用于无法占用 pids 槽位的内核).
+上述 O/V 分类为项目当前结论, 尚无独立内核态等价审计证据.
 
 ## 状态
 
@@ -45,9 +45,9 @@ dnskctl start-all        # 或者一次全开
   (设备与 Termux 均无 `ipset` 工具)
 - 已与原生 GKI 内核做过语义差分: QEMU (beryl Image) 上全模块 0 差异; 差分不含 E5/E2/E3,
   真机语义差分未做
-- 卸载采用两段式 quiesce + 在途引用, `hooks.c` 安装的全部 hook 替换体与模块提供的
-  `/proc/*/ns` link、`proc_ns_operations` 回调接入共享在途守卫; 裸 `rmmod` 在途时
-  返回 `EAGAIN`; E5 (卸载后回原生态) 真机未通过, `ns` 及其余模块的独立卸载仍待验证
+- 真实热卸载/热重载尚未实现
+- 两段式 quiesce 与在途守卫只保证在途调用未离开时 `rmmod` 返回 `EAGAIN`, 避免释放仍被使用的模块 text; 真机上阻塞在受守卫的 userns socket 接收 hook 内的常驻系统线程会持续持有模块引用, 使 `dnskctl unload ns` 无法完成
+- QEMU 并发门控只在测试负载停止后完成卸载, 不等价于真机热卸载; E5 真机未验证
 
 逐项状态与证据: [docs/status.md](docs/status.md).
 

@@ -6,7 +6,8 @@
 
 - 不修改 boot/vendor_boot/dtbo/system/vendor_dlkm/system_dlkm
 - 不改变宿主 `task_struct`, `struct net`, `css_set` 等编译期布局
-- 每个功能可通过 `dnskctl` 按需加载; 能安全卸载的支持 `unload`, 否则如实要求重启
+- 每个功能可通过 `dnskctl` 按需加载
+- 真实热卸载/热重载尚未实现: 真机常驻系统任务会阻塞在受守卫的 userns hook 中并持续持有引用, 使 `unload` 返回 `EAGAIN`; QEMU 停载后的卸载不能当作热重载完成
 - 无 STUB/FAKE_SUCCESS: 未实现/未通过验收的接口返回正确 errno 或被标记 unsupported
 
 ## 模块

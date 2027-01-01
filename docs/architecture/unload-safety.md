@@ -14,6 +14,12 @@
 东西都不再指向随模块释放的内存**.验收至少三项: `rmmod` 成功, `lsmod`/sysfs
 清洁, 原生态行为恢复 (PID/USER_NS 不再可创建, tmpfs 重新拒绝 `user.*`).
 
+## 当前限制: 没有真实热卸载路径
+
+在途守卫只让有调用仍在模块 text 时 `rmmod` 返回 `EAGAIN`; 它阻止释放仍被使用的模块代码, 不提供活动系统上的卸载收敛.
+真机上阻塞在受守卫的 userns unix/netlink 接收 hook 内的常驻系统线程会持续持有模块引用和 `ds_ns_inflight`, 使 `rmmod` 停在 `EAGAIN`, `module_exit` 不运行.
+QEMU 并发门控在测试负载停止后卸载, 没有等价于真机常驻系统服务的线程, 不能证明真机热卸载或热重载.
+
 ## 先审计: 谁把模块 pin 住了
 
 自持引用是最常见的"能加载但永远不能卸载"来源
@@ -180,6 +186,7 @@ mount/umount、`/proc` stat/ns 读取以及 FUSE open/stat/access/chmod/readdir 
  `dnskctl unload` 预检
 - [ ] 测试轮询真实 refcount 到 0 取代固定 sleep, 断言卸载后原生态行为恢复;
  ns 探针必须真正创建 namespace(用 `unshare -u -r`; `-f` 只 fork).
+- [ ] 热卸载验收必须包含常驻系统服务与目标并发负载; 停止测试负载后的 QEMU 卸载不能替代真机热卸载/热重载证据.
 
 ## 验证方法
 

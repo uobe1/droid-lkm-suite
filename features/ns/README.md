@@ -31,23 +31,25 @@ Vendored Droidspaces-LKM 6.12 PID/IPC namespace implementation.
   callbacks and fails if a new entry lacks a guard or an explicit exemption
   rationale.  Leftover per-task IPC state is inert heap and is reported, not
   WARNed, on unload.
-- **Unload completion (E5) is proven in QEMU, not on the device.** The
-  concurrent gate keeps representative guarded families busy (unshare/fork,
-  unix stream/datagram and netlink sockets, tmpfs mount/umount, `/proc` stat
-  and namespace reads, and FUSE open/stat/access/chmod/readdir traffic), gets
-  `EAGAIN` while callers are in flight, then unloads `dnsk_ns` and every other
-  module with no WARN/Oops/panic once the load stops. The module refcount left
-  after the load stops is the deferred free of the last PID namespace; it
-  reaches zero and the unload proceeds. While `DS_USERNS_LIVE` is active,
-  unload also runs `ds_userns_pre_restore_drain()` before restoring hooks:
-  it runs `rcu_barrier()` and flushes `userns_workqueue` while waiting for
-  `live_namespaces` to reach zero, so pending superblock, FUSE, and
-  credential teardown callbacks still run through the module replacements;
-  the native `!USER_NS` stubs would otherwise strand those references. The
-  expanded workload set requires a
-  fresh QEMU run to evidence its coverage; a device `rmmod dnsk_ns` panicked
-  earlier, and the device rerun is still pending, so do not claim
-  device-verified unload.
+- **No real hot unload or hot reload path is implemented.** The two-phase
+  guard only makes a bare `rmmod` return `EAGAIN` while guarded callers are
+  still inside module text, which prevents freeing module text under a live
+  caller but does not make unload converge on a live system.
+  On a real device, long-lived Android system service threads block inside the
+  guarded userns unix/netlink receive replacements and hold module references,
+  keeping `ds_ns_inflight` non-zero.
+  `dnskctl unload ns` therefore stays `EAGAIN` and never reaches module exit.
+  The QEMU concurrent gate passes only after its test workloads stop and has
+  no equivalent permanent system services, so it does not prove live-device
+  hot unload.
+  E5 remains unverified on the device.
+  While `DS_USERNS_LIVE` is active, the unload path still runs
+  `ds_userns_pre_restore_drain()` before restoring hooks.
+  It runs `rcu_barrier()` and flushes `userns_workqueue` while waiting for
+  `live_namespaces` to reach zero, so pending superblock, FUSE and credential
+  teardown callbacks run through the module replacements.
+  A real-device load and a FUSE user-namespace smoke passed; unload and reload
+  did not.
 
 Pre-existing tasks and pidfd setns: with `CONFIG_SYSVIPC=n` the kernel's
 `init_nsproxy.ipc_ns` is NULL by construction (its initializer is guarded by
