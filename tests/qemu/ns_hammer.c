@@ -231,8 +231,7 @@ static unsigned long worker_netlink_io(int ready_fd)
 	while (!stop_flag) {
 		char buf[64];
 
-		sendto(fd, "n", 1, 0, (const struct sockaddr *)&dst,
-		       sizeof(dst));
+		sendto(fd, "n", 1, 0, (const struct sockaddr *)&dst, sizeof(dst));
 		if (recv(fd, buf, sizeof(buf), 0) < 0) {
 			if (stop_flag || errno == EINTR)
 				break;
@@ -407,8 +406,7 @@ int main(int argc, char **argv)
 			close(ready[0]);
 			install_signals();
 			mine = run_worker(kind, ready[1]);
-			printf("DNSK_HAMMER_CHILD_LOOPS=%lu kind=%d\n", mine,
-			       kind);
+			printf("DNSK_HAMMER_CHILD_LOOPS=%lu kind=%d\n", mine, kind);
 			fflush(stdout);
 			_exit(0);
 		}

@@ -413,8 +413,7 @@ int main(int argc, char **argv)
 
 	if (argc > 1) {
 		if (strcmp(argv[1], "--hammer") || argc < 3) {
-			fprintf(stderr, "usage: %s [--hammer <seconds>]\n",
-				argv[0]);
+			fprintf(stderr, "usage: %s [--hammer <seconds>]\n", argv[0]);
 			return 2;
 		}
 		hammer_mode = 1;
