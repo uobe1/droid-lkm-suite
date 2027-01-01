@@ -1443,11 +1443,12 @@ void ds_userns_core_drain(void)
 }
 
 /*
- * The superblock/credential/FUSE teardown callbacks run in RCU, system_wq,
- * and userns_workqueue contexts and release module-owned user namespace
- * references.  Flush those callbacks while the replacements are still
+ * Superblock destroy work runs on system_wq, FUSE and credential teardown
+ * run from RCU callbacks, and namespace freeing runs on userns_workqueue.
+ * Wait for those references to drop while the replacements are still
  * installed; after restoring the hooks the native !USER_NS stubs would never
- * drop the reference and live_namespaces would never reach zero.
+ * drop them and live_namespaces would never reach zero.  system_wq itself is
+ * never flushed: the loop polls live_namespaces while its workers run.
  */
 void ds_userns_pre_restore_drain(void)
 {
@@ -1455,7 +1456,6 @@ void ds_userns_pre_restore_drain(void)
 
 	while (atomic_read(&live_namespaces) != 0) {
 		rcu_barrier();
-		flush_workqueue(system_wq);
 		flush_workqueue(userns_workqueue);
 		if (!atomic_read(&live_namespaces))
 			break;

@@ -40,8 +40,8 @@ Vendored Droidspaces-LKM 6.12 PID/IPC namespace implementation.
   after the load stops is the deferred free of the last PID namespace; it
   reaches zero and the unload proceeds. While `DS_USERNS_LIVE` is active,
   unload also runs `ds_userns_pre_restore_drain()` before restoring hooks:
-  `rcu_barrier()` and flushes of `system_wq` and `userns_workqueue` repeat
-  until `live_namespaces` reaches zero, so pending superblock, FUSE, and
+  it runs `rcu_barrier()` and flushes `userns_workqueue` while waiting for
+  `live_namespaces` to reach zero, so pending superblock, FUSE, and
   credential teardown callbacks still run through the module replacements;
   the native `!USER_NS` stubs would otherwise strand those references. The
   expanded workload set requires a

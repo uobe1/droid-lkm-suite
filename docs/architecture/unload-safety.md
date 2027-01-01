@@ -145,8 +145,9 @@ trampoline 提供在途门控
 4. `ds_ns_quiesce()`: 置 `ds_ns_quiescing` 挡住所有可拒绝入口 → `synchronize_rcu()`
    → `wait_event_timeout` 等 `ds_ns_inflight` 归零; 当 `DS_USERNS_LIVE` 打开时,
    随后在 hook 仍安装的窗口内运行 `ds_userns_pre_restore_drain()`, 反复
-   `rcu_barrier()`、`flush_workqueue(system_wq)`、`flush_workqueue(userns_workqueue)`
-   直到 `live_namespaces` 归零. 待执行的 superblock/FUSE/credential 销毁回调
+   `rcu_barrier()` 与 `flush_workqueue(userns_workqueue)` 并在
+   `live_namespaces` 非零时等待, 让 `system_wq` 上的 superblock 销毁工作与
+   FUSE/credential 的 RCU 回调归还引用直到计数归零. 待执行的销毁回调
    仍会走模块替换体归还 user namespace 引用; 若先还原 hook, 内核原生
    `!USER_NS` stub 会让这些引用永不释放. 之后才 `ds_hooks_uninstall()` 逆序
    还原并随后 `rcu_barrier()`/`flush_work()`. 还原后所有入口已是内核原生,

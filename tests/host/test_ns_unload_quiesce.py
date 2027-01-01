@@ -367,8 +367,9 @@ class UnloadSourceGuardTest(unittest.TestCase):
         drain = src[start:src.index("\n}\n", start) + 3]
         self.assertIn("while (atomic_read(&live_namespaces) != 0)", drain)
         self.assertIn("rcu_barrier()", drain)
-        self.assertIn("flush_workqueue(system_wq)", drain)
         self.assertIn("flush_workqueue(userns_workqueue)", drain)
+        self.assertNotIn("flush_workqueue(system_wq)", drain)
+        self.assertNotIn("__flush_workqueue(system_wq)", drain)
         self.assertIn("msleep(10)", drain)
         self.assertIn("pr_err", drain)
 
