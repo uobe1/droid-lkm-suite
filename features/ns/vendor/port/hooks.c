@@ -537,14 +537,19 @@ static int ds_pass_build_stub(struct ds_hook *hook)
 
 static bool movable_prologue(u32 op)
 {
-	/* NOP/PACIASP; SCS push; stack allocation/frame pointer; stack stores, no PC operands. */
-	return op == 0xd503201f || op == 0xd503233f ||
-		op == 0xf800865e ||
-		(op & 0xffc003ff) == 0xd10003ff ||
-		(op & 0xffc003ff) == 0x910003fd ||
-		(op & 0xffc003e0) == 0xf90003e0 || /* STR xN,[sp,#imm] */
-		(op & 0xff8003e0) == 0xa90003e0 ||
-		(op & 0xff8003e0) == 0xa98003e0;
+	/* Anything copied verbatim into the persistent origin block must not
+	 * depend on its original PC or branch elsewhere: reject control flow,
+	 * exceptions/system instructions (except the observed NOP/PACIASP
+	 * prologue words), ADR/ADRP and every LDR-literal variant. */
+	if (op == 0xd503201f || op == 0xd503233f)
+		return true;
+	if ((op & 0x1c000000) == 0x14000000) /* B/BL/B.cond/CBZ/TBZ/BR/RET/system */
+		return false;
+	if ((op & 0x1f000000) == 0x10000000) /* ADR/ADRP */
+		return false;
+	if ((op & 0x3b000000) == 0x18000000) /* LDR literal, integer/SIMD/PRFM */
+		return false;
+	return true;
 }
 
 #ifdef DS_USERNS_LIVE
