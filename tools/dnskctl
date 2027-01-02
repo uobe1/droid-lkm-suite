@@ -234,6 +234,7 @@ services_with_deps() {
 json_str_array() {
 	printf '['
 	_first=1
+	# shellcheck disable=SC2048  # callers pass a deliberate whitespace-separated list
 	for _v in $*; do
 		[ "$_first" = 1 ] || printf ','
 		_first=0
@@ -477,11 +478,14 @@ emit_services_json() {
 			_state=absent
 			_health=stopped
 		fi
+		# shellcheck disable=SC2046  # dependency list is whitespace-separated
+		_deps_json=$(json_str_array $(service_deps "$_s"))
+		# shellcheck disable=SC2046  # dependant list is whitespace-separated
+		_dep_json=$(json_str_array $(service_dependants "$_s"))
 		printf '%s:{"state":%s,"health":%s,"refcnt":%s,"holders":%s,"deps":%s,"dependants":%s}' \
 			"$(json_str "$_s")" "$(json_str "$_state")" "$(json_str "$_health")" \
 			"$(json_str "$_refs")" "$(json_str "$_held")" \
-			"$(json_str_array $(service_deps "$_s"))" \
-			"$(json_str_array $(service_dependants "$_s"))"
+			"$_deps_json" "$_dep_json"
 	done
 	printf '}'
 }
@@ -784,6 +788,7 @@ do_start() {
 	done
 	[ -n "$services" ] || die_code 2 "start <service...>"
 	need_root
+	# shellcheck disable=SC2086  # service list is a deliberate word-split list
 	order=$(services_with_deps $services)
 	started=
 	failed=
@@ -908,13 +913,15 @@ do_restart() {
 	[ -n "$services" ] || die_code 2 "restart <service...>"
 	need_root
 	set +e
+	# shellcheck disable=SC2086  # service list is a deliberate word-split list
 	do_stop $services
 	rc=$?
 	set -e
 	if [ "$rc" -ne 0 ]; then
-		echo "dnskctl: restart aborted: stop failed for$services (rc=$rc)" >&2
+		echo "dnskctl: restart aborted: stop failed for $services (rc=$rc)" >&2
 		return "$rc"
 	fi
+	# shellcheck disable=SC2086  # service list is a deliberate word-split list
 	do_start $services
 }
 
@@ -1133,10 +1140,12 @@ do_catalog() {
 		for s in $SERVICE_ORDER; do
 			[ "$first" = 1 ] || printf ','
 			first=0
+			# shellcheck disable=SC2046  # dependency list is whitespace-separated
+			deps_json=$(json_str_array $(service_deps "$s"))
+			# shellcheck disable=SC2046  # dependant list is whitespace-separated
+			dep_json=$(json_str_array $(service_dependants "$s"))
 			printf '%s:{"deps":%s,"dependants":%s}' \
-				"$(json_str "$s")" \
-				"$(json_str_array $(service_deps "$s"))" \
-				"$(json_str_array $(service_dependants "$s"))"
+				"$(json_str "$s")" "$deps_json" "$dep_json"
 		done
 		printf '}}\n'
 		return 0
