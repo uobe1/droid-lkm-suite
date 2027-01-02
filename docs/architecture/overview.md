@@ -7,7 +7,7 @@
 - 不修改 boot/vendor_boot/dtbo/system/vendor_dlkm/system_dlkm
 - 不改变宿主 `task_struct`, `struct net`, `css_set` 等编译期布局
 - 每个功能可通过 `dnskctl` 按需加载
-- 真实热卸载/热重载尚未在真机验证: 阻塞型 socket 接收 hook 的 init user namespace 调用经持久分发器直通原生序言, 不再长期占用模块引用; 非 init user namespace 的在途调用仍由守卫计数; QEMU 并发门控在卸载期间保留常驻 init-ns 阻塞读进程, 真机证据未补齐前不标记通过
+- 阻塞型 socket 接收 hook 的 init user namespace 调用经持久分发器直通原生序言, 不再长期占用模块引用; 非 init user namespace 的在途调用仍由守卫计数; QEMU 并发门控在卸载与重载周期中保留常驻 init-ns 阻塞读进程并已通过; 真实热卸载/热重载尚未在真机验证, 真机证据未补齐前不标记通过
 - 无 STUB/FAKE_SUCCESS: 未实现/未通过验收的接口返回正确 errno 或被标记 unsupported
 
 ## 模块

@@ -24,10 +24,11 @@
 非 init user namespace 的调用仍进入受守卫的模块替换体, quiesce 后新入口失败关闭, 在途调用
 离开前 drain 不会释放模块代码或 origin 跳板.
 
-QEMU 并发门控在 `rmmod dnsk_ns` 期间保持一个 init user namespace 阻塞读进程 (unix 与 netlink
-socket) 存活, 并要求卸载保留该进程: 缺少上述直通时门控停在 `EAGAIN` 判红.
+QEMU 并发门控在 `rmmod dnsk_ns`、重新加载以及再次卸载的完整周期中保持 init user namespace
+阻塞读进程 (unix 与 netlink socket) 存活, 并要求卸载保留该进程: 缺少上述直通时门控停在
+`EAGAIN` 判红. 该门控已通过.
 
-热重载仍需在真机上用常驻系统服务与并发负载复验; 缺少该证据时 E5 不标记为已验证.
+真实热卸载/热重载仍需在真机上用常驻系统服务与并发负载复验; 缺少该证据时 E5 不标记为已验证.
 
 ## 先审计: 谁把模块 pin 住了
 

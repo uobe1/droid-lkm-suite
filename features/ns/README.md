@@ -40,9 +40,10 @@ Vendored Droidspaces-LKM 6.12 PID/IPC namespace implementation.
   relocated native prologue in the same persistent block with no module frame
   and no module reference, so ordinary system service threads blocked in
   receive no longer pin the module; other callers still enter the guarded,
-  fail-closed module body.  The QEMU concurrent gate keeps a persistent
-  init-ns unix/netlink reader alive across `rmmod dnsk_ns` and requires the
-  unload to succeed (`DNSK_INITNS_HOLD_OK`).
+  fail-closed module body.  The QEMU concurrent gate keeps persistent
+  init-ns unix/netlink readers alive across `rmmod dnsk_ns`, reload, and a
+  second unload, requiring the full cycle to converge (`DNSK_INITNS_HOLD_OK`,
+  `DNSK_RELOAD_CYCLE_OK`).
 - **No real hot unload or hot reload path is verified on device.** The guard
   only makes a bare `rmmod` answer `EAGAIN` while guarded callers are still
   inside module text; new callers fail closed after quiesce starts.  Calls

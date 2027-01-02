@@ -48,7 +48,8 @@ dnskctl stop ns          # 停止服务 (有在途引用时返回 EAGAIN)
   真机语义差分未做
 - 真实热卸载/热重载尚未在真机验证
 - 两段式 quiesce 与在途守卫在调用未离开时让 `rmmod` 返回 `EAGAIN`, 避免释放仍被使用的模块 text; `dnsk_ns` 的阻塞型 socket hook 对 init user namespace 任务经持久分发器直通原生路径, 不再长期占用模块引用; 非 init user namespace 的阻塞调用仍在守卫内等待离开
-- QEMU 并发门控在卸载期间保留常驻的 init user namespace 阻塞 socket 读进程, 验证卸载可收敛; 真机热卸载/热重载未验证, E5 真机未验证
+- QEMU 并发门控在卸载期间及重载周期中保留常驻的 init user namespace 阻塞 socket 读进程,
+  验证卸载、重载与再次卸载可收敛; 真机热卸载/热重载未验证, E5 真机未验证
 
 逐项状态与证据: [docs/status.md](docs/status.md).
 
