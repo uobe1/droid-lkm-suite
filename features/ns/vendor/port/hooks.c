@@ -419,6 +419,21 @@ static __nocfi noinline void *ds_pass_execmem_alloc(size_t size)
 	return ds_pass_execmem_alloc_fn(0, size);
 }
 
+static __nocfi noinline void *ds_pass_module_alloc(size_t size)
+{
+	return ds_pass_module_alloc_fn(size);
+}
+
+static __nocfi noinline int ds_pass_set_memory_x(unsigned long addr, int numpages)
+{
+	return ds_pass_set_memory_x_fn(addr, numpages);
+}
+
+static __nocfi noinline void ds_pass_flush_icache(unsigned long start, unsigned long end)
+{
+	ds_pass_flush_icache_fn(start, end);
+}
+
 static int ds_pass_init(void)
 {
 	ds_pass_execmem_alloc_fn = (void *)kallsyms_name_to_addr("execmem_alloc");
@@ -461,10 +476,10 @@ static int ds_pass_build_stub(struct ds_hook *hook)
 		if (ds_pass_execmem_alloc_fn)
 			ds_pass_page = ds_pass_execmem_alloc(PAGE_SIZE);
 		else
-			ds_pass_page = ds_pass_module_alloc_fn(PAGE_SIZE);
+			ds_pass_page = ds_pass_module_alloc(PAGE_SIZE);
 		if (!ds_pass_page)
 			return -ENOMEM;
-		if (ds_pass_set_memory_x_fn((unsigned long)ds_pass_page, 1)) {
+		if (ds_pass_set_memory_x((unsigned long)ds_pass_page, 1)) {
 			ds_pass_page = NULL;
 			return -EIO;
 		}
@@ -511,7 +526,7 @@ static int ds_pass_build_stub(struct ds_hook *hook)
 	page_end = (unsigned long)ds_pass_page + PAGE_SIZE;
 	if (origin + sizeof(origin_words) > page_end)
 		return -ENOSPC;
-	ds_pass_flush_icache_fn(stub, origin + sizeof(origin_words));
+	ds_pass_flush_icache(stub, origin + sizeof(origin_words));
 	ds_pass_used++;
 	hook->stub = stub;
 	pr_info("init-userns pass-through stub for %s at %px\n",

@@ -864,7 +864,9 @@ class HookGuardAuditTest(unittest.TestCase):
             "0x580000d0",  # ldr x16, origin/body literal
             "0xd61f0200",  # br x16
             "caches_clean_inval_pou",
-            "ds_pass_flush_icache_fn(stub",
+            "static __nocfi noinline void ds_pass_flush_icache(unsigned long start, unsigned long end)",
+            "ds_pass_flush_icache(stub",
+            "static __nocfi noinline int ds_pass_set_memory_x(unsigned long addr, int numpages)",
             "hook->stub = stub",
         ):
             self.assertIn(token, self.hooks_src)
