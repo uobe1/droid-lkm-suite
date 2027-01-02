@@ -10,25 +10,32 @@
 #  *
 #  * @command probe [--json]            show device/KMI/ksud/cgroup facts
 #  * @command cap [--json]              show core capability/status
-#  * @command status [--json]           show loaded modules and /proc/dnsk/status
-#  * @command monitor [--json]          one machine-readable state snapshot per call
-#  * @command start-all [--json]        load every shipped module in dependency order
-#  * @command stop-all [--json]         unload features then core, verifying each step
+#  * @command status [service...] [--json]  show services, refs, dependencies, health and loader
+#  * @command start <service...>        load a service and its dependencies (idempotent)
+#  * @command stop <service...>         unload services after refusing loaded dependants
+#  * @command restart <service...>      stop then start services
+#  * @command reload <service...>       hot reload is not implemented; exits 3 (unavailable)
+#  * @command catalog [--json]          list services, dependencies and effective loader
 #  * @command preflight [feature]       run device-side preflight (default: core)
 #  * @command load <feature>            load a feature module via DNSK_LOADER (idempotent)
 #  * @command unload <feature>          unload via the same loader: refs, dependants, quiesce, post-check
 #  * @command profile <name>            load a named profile
-#  * @command enable|disable            allow/skip core auto-load on the next boot
-#  * @command logs [lines]              tail the module state logs
+#  * @command monitor [--json]          one machine-readable state snapshot per call
+#  * @command enable [core]             allow core auto-load on the next boot
+#  * @command disable [core]            skip core auto-load on the next boot
+#  * @command logs [service] [lines]    tail module state logs, optionally filtered by service
 #  * @command boot-begin|boot-ok|boot-check  manage the boot state marker
-#  * @command doctor [--last-panic]     collect dmesg/pstore/panic evidence
+#  * @command doctor [--last-panic] [--json]  collect dmesg/pstore/panic evidence
+#  * @command config [--json]           show effective loader and configuration sources
+#  * @command probe [--json]            show device/KMI/ksud/cgroup facts
+#  * @command cap [--json]              show core capability/status
 #  * @command cgroup-prep [--plan]      detect cgroup v1/v2 paths; does not modify them
 #  * @command cgroup-prep --bind <root>  bind existing /dev cgroup dirs into <root>
 #  * @command cgroup-prep --delegate <dir>  enable controllers in subtree_control
 #  * @command storage-loop create <img> <size> [ext4|f2fs]  create a sparse loop image
 #  * @command storage-loop remove <img>  umount (best effort) and delete the image
 #  *
-#  * @note --json prints a single-line JSON object; exit status still reflects errors.
+#  * @note --json prints a single-line JSON object; exit 0 ok, 1 error, 2 usage, 3 unavailable, 4 busy.
 #  */
 
 set -eu
@@ -48,37 +55,46 @@ usage() {
 	cat <<'EOF'
 usage: dnskctl <command> [args]
 
-commands:
-  probe [--json]            show device/KMI/ksud/cgroup facts
-  cap [--json]              show core capability/status
-  status [--json]           show loaded modules and /proc/dnsk/status
-  monitor [--json]          one machine-readable state snapshot per call
-  start-all [--json]        load every shipped module in dependency order
-  stop-all [--json]         unload features then core, verifying each step
-  preflight [feature]       run device-side preflight (default: core)
-  load <feature>            load a feature module via DNSK_LOADER (idempotent)
-  unload <feature>          unload via the same loader: refs, dependants,
-                            quiesce, post-check
-  profile <name>            load a named profile
-  enable|disable            allow/skip core auto-load on the next boot
-  logs [lines]              tail the module state logs
-  boot-begin|boot-ok|boot-check
-  doctor [--last-panic]     collect dmesg/pstore/panic evidence
-  cgroup-prep [--plan]      detect cgroup v1/v2 paths; does not modify them
-  cgroup-prep --bind <root> bind existing /dev/{memcg,cpuctl,cpuset,blkio}
-                            directories into <root> at the same names
-  cgroup-prep --delegate <dir>
-                            enable cpuset/cpu/io/memory/pids in <dir>'s
-                            cgroup.subtree_control (cgroup v2 only)
-  storage-loop create <img> <size> [ext4|f2fs]
-                            create a sparse loop image (512M/2G); no mount
-  storage-loop remove <img> umount (best effort) and delete the image
+services: core ns devtmpfs netfilter ipset cgpids tmpfsx
+dependencies: every feature requires core; ipset also requires ns
 
---json prints a single-line JSON object; exit status still reflects errors.
+service commands:
+  status [service...] [--json]  show state, health, refs, deps and effective loader
+  start <service...>            load services and missing dependencies (idempotent)
+  stop <service...>             unload services; loaded dependants must be listed too
+  restart <service...>          stop then start services
+  reload <service...>           hot reload is not implemented (exit 3)
+  enable [core]                 allow core auto-load on the next boot
+  disable [core]                skip core auto-load on the next boot
+  logs [service] [lines]        tail module state logs, optionally filtered by service
+  doctor [--last-panic]         collect dmesg/pstore/panic evidence
+  config [--json]               show effective loader and configuration sources
+  catalog [--json]              list services, dependencies and loader
+  monitor [--json]              one state snapshot per call (for polling)
+
+module commands:
+  probe [--json]                show device/KMI/ksud/cgroup facts
+  cap [--json]                  show core capability/status
+  preflight [feature]           run device-side preflight (default: core)
+  load <feature>                load via DNSK_LOADER (idempotent)
+  unload <feature>              refs, dependants, quiesce, post-check
+  profile <name>                load a named profile
+  boot-begin|boot-ok|boot-check manage the boot state marker
+
+utility commands:
+  cgroup-prep [--plan]          detect cgroup v1/v2 paths; no writes
+  cgroup-prep --bind <root>     bind /dev cgroup dirs into <root>
+  cgroup-prep --delegate <dir>  enable controllers in subtree_control (v2)
+  storage-loop create <img> <size> [ext4|f2fs]
+  storage-loop remove <img>     umount (best effort) and delete the image
+
+--json prints a single-line JSON object. Exit codes: 0 ok, 1 error, 2 usage,
+3 unavailable, 4 busy (EAGAIN while callers are in flight).
 EOF
 }
 
 die() { echo "dnskctl: $*" >&2; exit 1; }
+die_code() { _code=$1; shift; echo "dnskctl: $*" >&2; exit "$_code"; }
 
 # json_str prints one JSON string literal without jq/python.  Backslashes and
 # double quotes are escaped; newlines, carriage returns and tabs become spaces
@@ -135,6 +151,95 @@ find_lkmctl() {
 find_busybox() {
 	if [ -x "$BUSYBOX" ]; then printf '%s\n' "$BUSYBOX"; return 0; fi
 	command -v busybox 2>/dev/null || true
+}
+
+SERVICE_ORDER="core ns devtmpfs netfilter ipset cgpids tmpfsx"
+
+valid_service() {
+	case "$1" in
+	core|ns|devtmpfs|netfilter|ipset|cgpids|tmpfsx) return 0 ;;
+	*) return 1 ;;
+	esac
+}
+
+# service_deps prints the direct dependencies of a service in start order.
+service_deps() {
+	case "$1" in
+	core) ;;
+	ns|devtmpfs|netfilter|cgpids|tmpfsx) echo core ;;
+	ipset) echo "core ns" ;;
+	*) return 1 ;;
+	esac
+}
+
+service_dependants() {
+	_target=$1
+	for _s in $SERVICE_ORDER; do
+		for _d in $(service_deps "$_s"); do
+			[ "$_d" = "$_target" ] && echo "$_s"
+		done
+	done
+}
+
+effective_loader() {
+	case "${DNSK_LOADER:-lkmins}" in
+	lkmins|ksud) printf '%s\n' "${DNSK_LOADER:-lkmins}" ;;
+	*) die "DNSK_LOADER must be ksud or lkmins" ;;
+	esac
+}
+
+loader_source() {
+	if [ -n "${DNSK_LOADER:-}" ]; then
+		echo "env:DNSK_LOADER"
+	else
+		echo "default"
+	fi
+}
+
+loader_binary() {
+	case "$(effective_loader)" in
+	lkmins) find_lkmctl 2>/dev/null || echo missing ;;
+	ksud) find_ksud 2>/dev/null || echo missing ;;
+	esac
+}
+
+# services_sorted prints the requested services plus missing dependencies in
+# dependency order.  Each argument must be a known service name.
+services_with_deps() {
+	_out=
+	for _req in "$@"; do
+		valid_service "$_req" || die_code 2 "unknown service: $_req"
+	done
+	for _s in $SERVICE_ORDER; do
+		_want=0
+		for _req in "$@"; do
+			[ "$_req" = "$_s" ] && _want=1
+		done
+		if [ "$_want" = 1 ]; then
+			for _dep in $(service_deps "$_s"); do
+				case " $_out " in
+				*" $_dep "*) ;;
+				*) _out="$_out $_dep" ;;
+				esac
+			done
+			case " $_out " in
+			*" $_s "*) ;;
+			*) _out="$_out $_s" ;;
+			esac
+		fi
+	done
+	for _s in $_out; do echo "$_s"; done
+}
+
+json_str_array() {
+	printf '['
+	_first=1
+	for _v in $*; do
+		[ "$_first" = 1 ] || printf ','
+		_first=0
+		printf '%s' "$(json_str "$_v")"
+	done
+	printf ']'
 }
 
 module_path() {
@@ -274,33 +379,111 @@ dnsk_module_names() {
 
 do_status() {
 	json=0
+	selected=
 	for arg in "$@"; do
 		case "$arg" in
 		--json) json=1 ;;
-		*) die "status [--json]" ;;
+		-*) die_code 2 "status [service...] [--json]" ;;
+		*)
+			valid_service "$arg" || die_code 2 "unknown service: $arg"
+			selected="$selected $arg"
+			;;
 		esac
 	done
+	loader=$(effective_loader)
+	lsource=$(loader_source)
+	lbin=$(loader_binary)
+	release=$(uname -r)
+	kmi=$(resolve_kmi 2>/dev/null || echo unsupported)
+	if is_loaded dnsk_core; then core_loaded=true; else core_loaded=false; fi
+	if [ -r /proc/dnsk/status ]; then
+		core_status=$(cat /proc/dnsk/status 2>/dev/null || true)
+	else
+		core_status=
+	fi
 	if [ "$json" = 1 ]; then
-		printf '{"modules":['
+		printf '{"release":%s,"kmi":%s,"loader":{"name":%s,"source":%s,"binary":%s},' \
+			"$(json_str "$release")" "$(json_str "$kmi")" \
+			"$(json_str "$loader")" "$(json_str "$lsource")" "$(json_str "$lbin")"
+		printf '"core_loaded":%s,"core_status":' "$core_loaded"
+		if [ -r /proc/dnsk/status ]; then
+			printf '%s,' "$(json_str "$core_status")"
+		else
+			printf 'null,'
+		fi
+		emit_services_json "$selected"
+		printf ',"modules":{'
 		first=1
-		for m in $(dnsk_module_names); do
+		for s in $SERVICE_ORDER; do
+			if [ -n "$selected" ]; then
+				case " $selected " in *" $s "*) ;; *) continue ;; esac
+			fi
 			[ "$first" = 1 ] || printf ','
 			first=0
-			printf '%s' "$(json_str "$m")"
+			if is_loaded "dnsk_$s"; then state=loaded; else state=absent; fi
+			printf '%s:{"state":%s,"refcnt":%s,"holders":%s}' \
+				"$(json_str "$s")" "$(json_str "$state")" \
+				"$(json_str "$(module_refcnt "dnsk_$s")")" \
+				"$(json_str "$(module_holders "dnsk_$s" | tr '\n' ' ')")"
 		done
-		if [ -r /proc/dnsk/status ]; then
-			core_status=$(cat /proc/dnsk/status 2>/dev/null || true)
-			printf '],"core_status":%s}\n' "$(json_str "$core_status")"
-		else
-			printf '],"core_status":null}\n'
-		fi
+		printf '}}\n'
 		return 0
 	fi
-	echo "== modules =="
-	dnsk_module_names || true
+	printf 'loader: %s (%s) %s\n' "$loader" "$lsource" "$lbin"
+	printf 'kmi: %s\n' "$kmi"
+	for s in $SERVICE_ORDER; do
+		if [ -n "$selected" ]; then
+			case " $selected " in *" $s "*) ;; *) continue ;; esac
+		fi
+		deps=$(service_deps "$s" | tr '\n' ' ' | sed 's/ *$//')
+		dependants=$(service_dependants "$s" | tr '\n' ' ' | sed 's/ *$//')
+		if is_loaded "dnsk_$s"; then
+			refs=$(module_refcnt "dnsk_$s")
+			held=$(module_holders "dnsk_$s" | tr '\n' ' ' | sed 's/ *$//')
+			if [ "$refs" = "0" ] && [ -z "$held" ]; then health=ready; else health=referenced; fi
+			printf '%s: loaded health=%s refcnt=%s holders=[%s] deps=[%s] dependants=[%s]\n' \
+				"$s" "$health" "$refs" "$held" "$deps" "$dependants"
+		else
+			printf '%s: absent deps=[%s] dependants=[%s]\n' "$s" "$deps" "$dependants"
+		fi
+	done
 	echo "== core status =="
 	if [ -r /proc/dnsk/status ]; then cat /proc/dnsk/status
 	else echo "not loaded"; fi
+}
+
+emit_services_json() {
+	_sel=$1
+	printf '"services":{'
+	_first=1
+	for _s in $SERVICE_ORDER; do
+		if [ -n "$_sel" ]; then
+			case " $_sel " in *" $_s "*) ;; *) continue ;; esac
+		fi
+		[ "$_first" = 1 ] || printf ','
+		_first=0
+		_refs=-
+		_held=
+		if is_loaded "dnsk_$_s"; then
+			_state=loaded
+			_refs=$(module_refcnt "dnsk_$_s")
+			_held=$(module_holders "dnsk_$_s" | tr '\n' ' ' | sed 's/ *$//')
+			if [ "$_refs" = "0" ] && [ -z "$_held" ]; then
+				_health=ready
+			else
+				_health=referenced
+			fi
+		else
+			_state=absent
+			_health=stopped
+		fi
+		printf '%s:{"state":%s,"health":%s,"refcnt":%s,"holders":%s,"deps":%s,"dependants":%s}' \
+			"$(json_str "$_s")" "$(json_str "$_state")" "$(json_str "$_health")" \
+			"$(json_str "$_refs")" "$(json_str "$_held")" \
+			"$(json_str_array $(service_deps "$_s"))" \
+			"$(json_str_array $(service_dependants "$_s"))"
+	done
+	printf '}'
 }
 
 do_preflight() {
@@ -484,13 +667,10 @@ dmesg_alarms_since() {
 }
 
 do_unload() {
-	[ $# -eq 1 ] || die "unload <feature>"
+	[ $# -eq 1 ] || die_code 2 "unload <feature>"
 	need_root
 	feature=$1
 	name="dnsk_${feature}"
-	# Reject an unknown loader before doing anything else, with the same
-	# message as do_load.  Falling through to the busybox path would silently
-	# treat a typo such as DNSK_LOADER=lkmis as ksud.
 	case "${DNSK_LOADER:-lkmins}" in
 	ksud|lkmins) ;;
 	*) die "DNSK_LOADER must be ksud or lkmins" ;;
@@ -500,9 +680,6 @@ do_unload() {
 		return 0
 	fi
 	bb=$(find_busybox)
-	# Match the loader that was selected for insmod; the default is lkmins plus
-	# lkmctl rmmod.  The safety checks below are the same either way: lkmctl's
-	# rmmod is only the delete_module(2) call, not a replacement for them.
 	case "${DNSK_LOADER:-lkmins}" in
 	lkmins)
 		lkmctl=$(find_lkmctl) || \
@@ -516,26 +693,23 @@ do_unload() {
 	if [ "$feature" != core ]; then
 		holders=$(module_holders "$name")
 		if [ -n "$holders" ]; then
-			die "$name is still referenced by: $(echo "$holders" | tr '\n' ' ')"
+			echo "dnskctl: $name is still referenced by: $(echo "$holders" | tr '\n' ' ')" >&2
+			return 1
 		fi
 	fi
 
 	if [ "$feature" = core ]; then
 		deps=$(list_modules | grep '^dnsk_' | awk '$1 != "dnsk_core" {print $1}')
 		if [ -n "$deps" ]; then
-			die "feature modules still loaded; unload them first: $(echo "$deps" | tr '\n' ' ')"
+			echo "dnskctl: feature modules still loaded; unload them first: $(echo "$deps" | tr '\n' ' ')" >&2
+			return 1
 		fi
 	fi
 
-	# A module that holds a reference to itself can never be unloaded: rmmod
-	# refuses with EAGAIN and module_exit never runs.  cgpids is such a module,
-	# because this kernel's cgroup_subsys has no owner field for cgroup core to
-	# take a reference on.  Ask it to hand the slot back first; that drops the
-	# self reference, and only then is rmmod able to proceed.  The kernel refuses
-	# the write if the subsystem is still live, which is the answer we want.
 	if [ "$feature" = "cgpids" ] && [ -w "/sys/module/$name/parameters/quiesce" ]; then
 		if ! printf '1\n' > "/sys/module/$name/parameters/quiesce" 2>/dev/null; then
 			echo "dnskctl: cgpids refused to quiesce; leaving it loaded" >&2
+			return 1
 		fi
 	fi
 
@@ -543,139 +717,243 @@ do_unload() {
 	mark=$(dmesg_mark)
 	set +e
 	if [ "${DNSK_LOADER:-lkmins}" = "lkmins" ]; then
-		"$lkmctl" rmmod "$name" 2>&1
+		rmmod_out=$("$lkmctl" rmmod "$name" 2>&1)
 	else
-		"$bb" rmmod "$name" 2>&1
+		rmmod_out=$("$bb" rmmod "$name" 2>&1)
 	fi
 	rc=$?
 	set -e
 
 	if [ "$rc" -ne 0 ]; then
 		if is_loaded "$name"; then
-			cat >&2 <<EOF
-dnskctl: rmmod $name failed (rc=$rc); the module is still loaded.
-  refcnt=$refs  holders=$(module_holders "$name" | tr '\n' ' ')
-  This module pins kernel state that has no teardown on this build yet, or a
-  live object still calls into it. Unload the dependants first; if there are
-  none, a reboot is the only safe way to drop it on the current build.
-EOF
-			exit 1
+			case "$rmmod_out" in
+			*busy*|*Busy*|*temporarily*|*Temporarily*|*unavailable*|*Unavailable*)
+				echo "dnskctl: $name busy (EAGAIN): refcnt=$refs holders=[$(module_holders "$name" | tr '\n' ' ')]" >&2
+				return 4
+				;;
+			esac
+			case "$refs" in
+			0|-) ;;
+			*)
+				echo "dnskctl: $name busy (EAGAIN): refcnt=$refs holders=[$(module_holders "$name" | tr '\n' ' ')]" >&2
+				return 4
+				;;
+			esac
+			echo "dnskctl: rmmod $name failed (rc=$rc): $rmmod_out" >&2
+			return 1
 		fi
 	fi
 
 	if is_loaded "$name"; then
-		die "$name is still loaded after rmmod reported rc=$rc"
+		echo "dnskctl: $name is still loaded after rmmod reported rc=$rc" >&2
+		return 1
 	fi
 	alarms=$(dmesg_alarms_since "$mark")
 	if [ -n "$alarms" ]; then
 		printf '%s\n' "$alarms" >&2
-		die "$name unloaded but the kernel logged alarms; treat this as unsafe"
+		echo "dnskctl: $name unloaded but the kernel logged alarms; treat this as unsafe" >&2
+		return 1
 	fi
 	echo "unloaded: $name (no kernel alarms)"
+	return 0
 }
 
-# The load order is the dependency order: core first, then features that need
-# it, with ns before the modules that assume its namespace primitives.
-MODULE_ORDER="core ns devtmpfs netfilter ipset cgpids tmpfsx"
+do_load_checked() {
+	set +e
+	out=$(do_load "$1" 2>&1)
+	rc=$?
+	set -e
+	if [ "$rc" -ne 0 ]; then
+		printf '%s\n' "$out" >&2
+	fi
+	return "$rc"
+}
 
-do_start_all() {
+do_start() {
 	json=0
+	services=
 	for arg in "$@"; do
 		case "$arg" in
 		--json) json=1 ;;
-		*) die "start-all [--json]" ;;
+		-*) die_code 2 "start <service...>" ;;
+		*)
+			valid_service "$arg" || die_code 2 "unknown service: $arg"
+			services="$services $arg"
+			;;
 		esac
 	done
+	[ -n "$services" ] || die_code 2 "start <service...>"
 	need_root
+	order=$(services_with_deps $services)
+	started=
 	failed=
-	loaded=
-	for feature in $MODULE_ORDER; do
-		ko=$(module_path "$feature" 2>/dev/null || true)
-		[ -s "$ko" ] || continue
-		if is_loaded "dnsk_${feature}"; then
-			loaded="$loaded $feature"
+	for s in $order; do
+		ko=$(module_path "$s" 2>/dev/null || true)
+		[ -s "$ko" ] || { failed="$s"; continue; }
+		if is_loaded "dnsk_$s"; then
 			continue
 		fi
-		set +e
-		out=$(do_load "$feature" 2>&1)
-		rc=$?
-		set -e
-		if [ "$rc" -eq 0 ]; then
-			loaded="$loaded $feature"
+		if do_load_checked "$s"; then
+			started="$started $s"
 		else
-			failed="$failed $feature"
-			[ "$json" = 1 ] || printf '%s: %s\n' "$feature" "$out" >&2
+			failed="$s"
+			break
 		fi
 	done
-	if [ "$json" = 1 ]; then
-		printf '{"loaded":['
-		first=1
-		for m in $loaded; do
-			[ "$first" = 1 ] || printf ','
-			first=0
-			printf '%s' "$(json_str "$m")"
+	if [ -n "$failed" ]; then
+		# Roll back services loaded by this invocation in reverse order.
+		for s in tmpfsx cgpids ipset netfilter devtmpfs ns core; do
+			case " $started " in
+			*" $s "*) do_unload "$s" >/dev/null 2>&1 || true ;;
+			esac
 		done
-		printf '],"failed":['
-		first=1
-		for m in $failed; do
-			[ "$first" = 1 ] || printf ','
-			first=0
-			printf '%s' "$(json_str "$m")"
-		done
-		printf ']}\n'
-	else
-		[ -n "$loaded" ] && echo "loaded:$loaded"
-		[ -n "$failed" ] && echo "failed:$failed"
+		if [ "$json" = 1 ]; then
+			printf '{"ok":false,"started":[],"failed":%s}\n' "$(json_str "$failed")"
+		else
+			echo "start failed: $failed (rolled back:$started)" >&2
+		fi
+		return 1
 	fi
-	[ -z "$failed" ]
+	[ -n "$started" ] || started=core
+	if [ "$json" = 1 ]; then
+		printf '{"ok":true,"started":%s,"failed":null}\n' "$(json_str_array "$services")"
+	else
+		echo "started:$services"
+	fi
+	return 0
 }
 
-do_stop_all() {
+do_stop() {
 	json=0
+	services=
 	for arg in "$@"; do
 		case "$arg" in
 		--json) json=1 ;;
-		*) die "stop-all [--json]" ;;
+		-*) die_code 2 "stop <service...>" ;;
+		*)
+			valid_service "$arg" || die_code 2 "unknown service: $arg"
+			services="$services $arg"
+			;;
 		esac
 	done
+	[ -n "$services" ] || die_code 2 "stop <service...>"
 	need_root
-	failed=
-	unloaded=
-	# Reverse dependency order: features before core.
-	for feature in tmpfsx cgpids ipset netfilter devtmpfs ns core; do
-		is_loaded "dnsk_${feature}" || continue
+	# Refuse when a loaded dependant was not selected.
+	for s in $services; do
+		for d in $(service_dependants "$s"); do
+			is_loaded "dnsk_$d" || continue
+			case " $services " in
+			*" $d "*) ;;
+			*)
+				if [ "$json" = 1 ]; then
+					printf '{"ok":false,"error":"dependant_loaded","service":%s,"dependant":%s}\n' \
+						"$(json_str "$s")" "$(json_str "$d")"
+				else
+					echo "dnskctl: cannot stop $s: loaded dependant $d; stop $d too" >&2
+				fi
+				return 1
+				;;
+			esac
+		done
+	done
+	# Stop in reverse dependency order.
+	stopped=
+	for s in tmpfsx cgpids ipset netfilter devtmpfs ns core; do
+		case " $services " in
+		*" $s "*) ;;
+		*) continue ;;
+		esac
+		is_loaded "dnsk_$s" || continue
 		set +e
-		out=$(do_unload "$feature" 2>&1)
+		out=$(do_unload "$s" 2>&1)
 		rc=$?
 		set -e
 		if [ "$rc" -eq 0 ]; then
-			unloaded="$unloaded $feature"
+			stopped="$stopped $s"
+		elif [ "$rc" -eq 4 ]; then
+			[ "$json" = 1 ] || printf '%s\n' "$out" >&2
+			if [ "$json" = 1 ]; then
+				printf '{"ok":false,"error":"busy","service":%s,"stopped":%s}\n' \
+					"$(json_str "$s")" "$(json_str_array "$stopped")"
+			fi
+			return 4
 		else
-			failed="$failed $feature"
-			[ "$json" = 1 ] || printf '%s: %s\n' "$feature" "$out" >&2
+			[ "$json" = 1 ] || printf '%s\n' "$out" >&2
+			if [ "$json" = 1 ]; then
+				printf '{"ok":false,"error":"unload_failed","service":%s,"stopped":%s}\n' \
+					"$(json_str "$s")" "$(json_str_array "$stopped")"
+			fi
+			return 1
 		fi
 	done
 	if [ "$json" = 1 ]; then
-		printf '{"unloaded":['
-		first=1
-		for m in $unloaded; do
-			[ "$first" = 1 ] || printf ','
-			first=0
-			printf '%s' "$(json_str "$m")"
-		done
-		printf '],"failed":['
-		first=1
-		for m in $failed; do
-			[ "$first" = 1 ] || printf ','
-			first=0
-			printf '%s' "$(json_str "$m")"
-		done
-		printf ']}\n'
+		printf '{"ok":true,"stopped":%s}\n' "$(json_str_array "$stopped")"
 	else
-		[ -n "$unloaded" ] && echo "unloaded:$unloaded"
-		[ -n "$failed" ] && echo "failed:$failed"
+		[ -n "$stopped" ] && echo "stopped:$stopped" || echo "nothing to stop"
 	fi
-	[ -z "$failed" ]
+	return 0
+}
+
+do_restart() {
+	services=
+	for arg in "$@"; do
+		case "$arg" in
+		-*) die_code 2 "restart <service...>" ;;
+		*)
+			valid_service "$arg" || die_code 2 "unknown service: $arg"
+			services="$services $arg"
+			;;
+		esac
+	done
+	[ -n "$services" ] || die_code 2 "restart <service...>"
+	need_root
+	set +e
+	do_stop $services
+	rc=$?
+	set -e
+	if [ "$rc" -ne 0 ]; then
+		echo "dnskctl: restart aborted: stop failed for$services (rc=$rc)" >&2
+		return "$rc"
+	fi
+	do_start $services
+}
+
+do_reload() {
+	json=0
+	services=
+	for arg in "$@"; do
+		case "$arg" in
+		--json) json=1 ;;
+		-*) die_code 2 "reload <service...>" ;;
+		*)
+			valid_service "$arg" || die_code 2 "unknown service: $arg"
+			services="$services $arg"
+			;;
+		esac
+	done
+	[ -n "$services" ] || die_code 2 "reload <service...>"
+	if [ "$json" = 1 ]; then
+		printf '{"ok":false,"error":"unavailable","reason":"hot reload is not implemented; use restart"}\n'
+	else
+		echo "dnskctl: reload unavailable: hot reload is not implemented; use \"dnskctl restart <service>\"" >&2
+	fi
+	return 3
+}
+
+do_enable() {
+	[ $# -eq 0 ] || [ "$1" = core ] || die_code 2 "enable [core]: only core has boot auto-load"
+	need_root
+	rm -f "$MODDIR/disable" "$(state_file disable)"
+	echo "enabled: post-fs-data loads core on the next boot"
+}
+
+do_disable() {
+	[ $# -eq 0 ] || [ "$1" = core ] || die_code 2 "disable [core]: only core has boot auto-load"
+	need_root
+	mkdir -p "$STATE_DIR"
+	: >"$(state_file disable)"
+	: >"$MODDIR/disable" 2>/dev/null || true
+	echo "disabled: post-fs-data skips loading until enabled"
 }
 
 # do_monitor emits one complete state snapshot.  The WebUI polls it; every
@@ -707,7 +985,12 @@ do_monitor() {
 
 	release=$(uname -r)
 	kmi=$(resolve_kmi 2>/dev/null || echo unsupported)
-	printf '{"release":%s,"kmi":%s,' "$(json_str "$release")" "$(json_str "$kmi")"
+	loader=$(effective_loader)
+	lsource=$(loader_source)
+	lbin=$(loader_binary)
+	printf '{"release":%s,"kmi":%s,"loader":{"name":%s,"source":%s,"binary":%s},' \
+		"$(json_str "$release")" "$(json_str "$kmi")" \
+		"$(json_str "$loader")" "$(json_str "$lsource")" "$(json_str "$lbin")"
 	if is_loaded dnsk_core; then core_loaded=true; else core_loaded=false; fi
 	printf '"core_loaded":%s,' "$core_loaded"
 	if [ -r /proc/dnsk/status ]; then
@@ -716,7 +999,8 @@ do_monitor() {
 	else
 		printf '"core_status":null,'
 	fi
-	printf '"modules":{'
+	emit_services_json ""
+	printf ',"modules":{'
 	first=1
 	for feature in core ns devtmpfs netfilter ipset cgpids tmpfsx; do
 		[ "$first" = 1 ] || printf ','
@@ -763,33 +1047,103 @@ do_profile() {
 
 state_file() { printf '%s/%s\n' "$STATE_DIR" "$1"; }
 
-do_enable() {
-	need_root
-	rm -f "$MODDIR/disable" "$(state_file disable)"
-	echo "enabled: post-fs-data loads core on the next boot"
-}
-
-do_disable() {
-	need_root
-	mkdir -p "$STATE_DIR"
-	: >"$(state_file disable)"
-	: >"$MODDIR/disable" 2>/dev/null || true
-	echo "disabled: post-fs-data skips loading until enabled"
-}
-
 do_logs() {
-	lines=${1:-40}
+	service=
+	lines=40
+	if [ $# -ge 1 ]; then
+		case "$1" in
+		''|*[!0-9]*)
+			valid_service "$1" || die_code 2 "logs [service] [lines]"
+			service=$1
+			shift
+			;;
+		esac
+	fi
+	if [ $# -ge 1 ]; then
+		lines=$1
+		shift
+	fi
+	[ $# -eq 0 ] || die_code 2 "logs [service] [lines]"
 	case "$lines" in
-	''|*[!0-9]*) die "logs [lines]" ;;
+	''|*[!0-9]*) die_code 2 "logs [service] [lines]" ;;
 	esac
 	found=0
 	for f in "$STATE_DIR"/logs/*; do
 		[ -f "$f" ] || continue
 		found=1
 		echo "== $f =="
-		tail -n "$lines" "$f"
+		if [ -n "$service" ]; then
+			grep -i "$service" "$f" | tail -n "$lines" || true
+		else
+			tail -n "$lines" "$f"
+		fi
 	done
-	[ "$found" = 1 ] || echo "no logs in $STATE_DIR/logs"
+	if [ "$found" = 0 ]; then
+		echo "no logs in $STATE_DIR/logs"
+	fi
+	# Module/kernel events for one service come from dmesg when no file log
+	# exists for it (the module itself does not write to STATE_DIR).
+	if [ -n "$service" ] && [ "$found" = 0 ]; then
+		dmesg 2>/dev/null | grep -i "dnsk_$service\|dnsk:.*$service" | \
+			tail -n "$lines" || true
+	fi
+}
+
+do_config() {
+	json=0
+	for arg in "$@"; do
+		case "$arg" in
+		--json) json=1 ;;
+		*) die_code 2 "config [--json]" ;;
+		esac
+	done
+	loader=$(effective_loader)
+	lsource=$(loader_source)
+	lbin=$(loader_binary)
+	policy_file="$MODDIR/policy.conf"
+	if [ "$json" = 1 ]; then
+		printf '{"loader":%s,"source":%s,"binary":%s,"module_dir":%s,"state_dir":%s,"supported_kmis":%s,"policy":%s}\n' \
+			"$(json_str "$loader")" "$(json_str "$lsource")" \
+			"$(json_str "$lbin")" "$(json_str "$MODDIR")" \
+			"$(json_str "$STATE_DIR")" "$(json_str "$SUPPORTED")" \
+			"$(json_str "$policy_file")"
+		return 0
+	fi
+	printf 'loader: %s\n' "$loader"
+	printf 'source: %s\n' "$lsource"
+	printf 'binary: %s\n' "$lbin"
+	printf 'module_dir: %s\n' "$MODDIR"
+	printf 'state_dir: %s\n' "$STATE_DIR"
+	printf 'supported_kmis: %s\n' "$SUPPORTED"
+	printf 'policy: %s\n' "$policy_file"
+}
+
+do_catalog() {
+	json=0
+	for arg in "$@"; do
+		case "$arg" in
+		--json) json=1 ;;
+		*) die_code 2 "catalog [--json]" ;;
+		esac
+	done
+	loader=$(effective_loader)
+	if [ "$json" = 1 ]; then
+		printf '{"loader":%s,"services":{' "$(json_str "$loader")"
+		first=1
+		for s in $SERVICE_ORDER; do
+			[ "$first" = 1 ] || printf ','
+			first=0
+			printf '%s:{"deps":%s,"dependants":%s}' \
+				"$(json_str "$s")" \
+				"$(json_str_array $(service_deps "$s"))" \
+				"$(json_str_array $(service_dependants "$s"))"
+		done
+		printf '}}\n'
+		return 0
+	fi
+	for s in $SERVICE_ORDER; do
+		printf '%s deps=[%s]\n' "$s" "$(service_deps "$s" | tr '\n' ' ' | sed 's/ *$//')"
+	done
 }
 
 do_boot_begin() {
@@ -817,6 +1171,25 @@ do_boot_check() {
 }
 
 do_doctor() {
+	json=0
+	for arg in "$@"; do
+		case "$arg" in
+		--json) json=1 ;;
+		--last-panic) ;;
+		*) die_code 2 "doctor [--last-panic] [--json]" ;;
+		esac
+	done
+	if [ "$json" = 1 ]; then
+		loader=$(effective_loader)
+		lsource=$(loader_source)
+		lbin=$(loader_binary)
+		dmesg_tail=$(dmesg 2>/dev/null | grep -E 'dnsk|DNSK' | tail -200 || true)
+		printf '{"loader":{"name":%s,"source":%s,"binary":%s},' \
+			"$(json_str "$loader")" "$(json_str "$lsource")" "$(json_str "$lbin")"
+		emit_services_json ""
+		printf ',"dmesg":%s}\n' "$(json_str "$dmesg_tail")"
+		return 0
+	fi
 	echo "== dmesg =="
 	dmesg 2>/dev/null | grep -E 'dnsk|DNSK' | tail -200 || true
 	echo "== pstore =="
@@ -987,8 +1360,12 @@ case "$cmd" in
 	cap) do_cap "$@" ;;
 	status) do_status "$@" ;;
 	monitor) do_monitor "$@" ;;
-	start-all) do_start_all "$@" ;;
-	stop-all) do_stop_all "$@" ;;
+	start) do_start "$@" ;;
+	stop) do_stop "$@" ;;
+	restart) do_restart "$@" ;;
+	reload) do_reload "$@" ;;
+	config) do_config "$@" ;;
+	catalog) do_catalog "$@" ;;
 	preflight) do_preflight "$@" ;;
 	load) do_load "$@" ;;
 	unload) do_unload "$@" ;;

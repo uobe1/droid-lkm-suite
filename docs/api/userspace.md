@@ -14,25 +14,32 @@ The only supported user-space entry point for loading, unloading and inspecting 
 | --- | --- |
 | `probe [--json]` | show device/KMI/ksud/cgroup facts |
 | `cap [--json]` | show core capability/status |
-| `status [--json]` | show loaded modules and /proc/dnsk/status |
-| `monitor [--json]` | one machine-readable state snapshot per call |
-| `start-all [--json]` | load every shipped module in dependency order |
-| `stop-all [--json]` | unload features then core, verifying each step |
+| `status [service...] [--json]` | show services, refs, dependencies, health and loader |
+| `start <service...>` | load a service and its dependencies (idempotent) |
+| `stop <service...>` | unload services after refusing loaded dependants |
+| `restart <service...>` | stop then start services |
+| `reload <service...>` | hot reload is not implemented; exits 3 (unavailable) |
+| `catalog [--json]` | list services, dependencies and effective loader |
 | `preflight [feature]` | run device-side preflight (default: core) |
 | `load <feature>` | load a feature module via DNSK_LOADER (idempotent) |
 | `unload <feature>` | unload via the same loader: refs, dependants, quiesce, post-check |
 | `profile <name>` | load a named profile |
-| `enable|disable` | allow/skip core auto-load on the next boot |
-| `logs [lines]` | tail the module state logs |
+| `monitor [--json]` | one machine-readable state snapshot per call |
+| `enable [core]` | allow core auto-load on the next boot |
+| `disable [core]` | skip core auto-load on the next boot |
+| `logs [service] [lines]` | tail module state logs, optionally filtered by service |
 | `boot-begin|boot-ok|boot-check` | manage the boot state marker |
-| `doctor [--last-panic]` | collect dmesg/pstore/panic evidence |
+| `doctor [--last-panic] [--json]` | collect dmesg/pstore/panic evidence |
+| `config [--json]` | show effective loader and configuration sources |
+| `probe [--json]` | show device/KMI/ksud/cgroup facts |
+| `cap [--json]` | show core capability/status |
 | `cgroup-prep [--plan]` | detect cgroup v1/v2 paths; does not modify them |
 | `cgroup-prep --bind <root>` | bind existing /dev cgroup dirs into <root> |
 | `cgroup-prep --delegate <dir>` | enable controllers in subtree_control |
 | `storage-loop create <img> <size> [ext4|f2fs]` | create a sparse loop image |
 | `storage-loop remove <img>` | umount (best effort) and delete the image |
 
-> --json prints a single-line JSON object; exit status still reflects errors.
+> --json prints a single-line JSON object; exit 0 ok, 1 error, 2 usage, 3 unavailable, 4 busy.
 
 ## `dnsk_preflight.c`
 
@@ -100,4 +107,4 @@ This is intentionally conservative: it checks the facts dnsk_core depends on and
 
 ## 覆盖检查
 
-本次共生成 19 条命令与 55 个 JSON 键, 全部来自注释.
+本次共生成 26 条命令与 55 个 JSON 键, 全部来自注释.

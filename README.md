@@ -17,8 +17,9 @@
 ```sh
 # 典型用法
 dnskctl probe            # 看看这台设备缺什么
-dnskctl load ns          # 加载一个 feature
-dnskctl monitor          # 实时看各模块状态
+dnskctl start ns         # 启动一个服务及其依赖
+dnskctl status           # 查看服务状态、引用与依赖
+dnskctl stop ns          # 停止服务 (有在途引用时返回 EAGAIN)
 ```
 
 ## 实现分两类
@@ -45,9 +46,9 @@ dnskctl monitor          # 实时看各模块状态
   (设备与 Termux 均无 `ipset` 工具)
 - 已与原生 GKI 内核做过语义差分: QEMU (beryl Image) 上全模块 0 差异; 差分不含 E5/E2/E3,
   真机语义差分未做
-- 真实热卸载/热重载尚未实现
-- 两段式 quiesce 与在途守卫只保证在途调用未离开时 `rmmod` 返回 `EAGAIN`, 避免释放仍被使用的模块 text; 真机上阻塞在受守卫的 userns socket 接收 hook 内的常驻系统线程会持续持有模块引用, 使 `dnskctl unload ns` 无法完成
-- QEMU 并发门控只在测试负载停止后完成卸载, 不等价于真机热卸载; E5 真机未验证
+- 真实热卸载/热重载尚未在真机验证
+- 两段式 quiesce 与在途守卫在调用未离开时让 `rmmod` 返回 `EAGAIN`, 避免释放仍被使用的模块 text; `dnsk_ns` 的阻塞型 socket hook 对 init user namespace 任务经持久分发器直通原生路径, 不再长期占用模块引用; 非 init user namespace 的阻塞调用仍在守卫内等待离开
+- QEMU 并发门控在卸载期间保留常驻的 init user namespace 阻塞 socket 读进程, 验证卸载可收敛; 真机热卸载/热重载未验证, E5 真机未验证
 
 逐项状态与证据: [docs/status.md](docs/status.md).
 

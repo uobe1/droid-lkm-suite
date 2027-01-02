@@ -31,25 +31,30 @@ Vendored Droidspaces-LKM 6.12 PID/IPC namespace implementation.
   callbacks and fails if a new entry lacks a guard or an explicit exemption
   rationale.  Leftover per-task IPC state is inert heap and is reported, not
   WARNed, on unload.
-- **No real hot unload or hot reload path is implemented.** The two-phase
-  guard only makes a bare `rmmod` return `EAGAIN` while guarded callers are
-  still inside module text, which prevents freeing module text under a live
-  caller but does not make unload converge on a live system.
-  On a real device, long-lived Android system service threads block inside the
-  guarded userns unix/netlink receive replacements and hold module references,
-  keeping `ds_ns_inflight` non-zero.
-  `dnskctl unload ns` therefore stays `EAGAIN` and never reaches module exit.
-  The QEMU concurrent gate passes only after its test workloads stop and has
-  no equivalent permanent system services, so it does not prove live-device
-  hot unload.
-  E5 remains unverified on the device.
-  While `DS_USERNS_LIVE` is active, the unload path still runs
+- **Init-user-namespace socket pass-through.** The sleep-capable socket hooks
+  (`netlink_recvmsg`, `__scm_send`, `unix_dgram_recvmsg`,
+  `unix_seqpacket_recvmsg`, `__unix_dgram_recvmsg`,
+  `unix_stream_read_generic`) are dispatched by small stubs in persistent
+  executable memory, retired and never freed on unload.  The stub compares
+  `current->cred->user_ns` with `init_user_ns`: init-ns callers tail-jump to a
+  relocated native prologue in the same persistent block with no module frame
+  and no module reference, so ordinary system service threads blocked in
+  receive no longer pin the module; other callers still enter the guarded,
+  fail-closed module body.  The QEMU concurrent gate keeps a persistent
+  init-ns unix/netlink reader alive across `rmmod dnsk_ns` and requires the
+  unload to succeed (`DNSK_INITNS_HOLD_OK`).
+- **No real hot unload or hot reload path is verified on device.** The guard
+  only makes a bare `rmmod` answer `EAGAIN` while guarded callers are still
+  inside module text; new callers fail closed after quiesce starts.  Calls
+  from non-init user namespaces that sleep in module text can still make
+  unload wait until they leave.  A real-device load and a FUSE
+  user-namespace smoke passed; live-device unload and reload were not
+  re-verified, so E5 remains unverified on the device.
+  While `DS_USERNS_LIVE` is active, the unload path runs
   `ds_userns_pre_restore_drain()` before restoring hooks.
   It runs `rcu_barrier()` and flushes `userns_workqueue` while waiting for
   `live_namespaces` to reach zero, so pending superblock, FUSE and credential
   teardown callbacks run through the module replacements.
-  A real-device load and a FUSE user-namespace smoke passed; unload and reload
-  did not.
 
 Pre-existing tasks and pidfd setns: with `CONFIG_SYSVIPC=n` the kernel's
 `init_nsproxy.ipc_ns` is NULL by construction (its initializer is guarded by

@@ -26,68 +26,65 @@
 		正在检测 KSU WebUI 桥…
 	</div>
 
-	<section class="kpi-row" aria-labelledby="kpi-heading">
-		<h2 class="sr-only" id="kpi-heading" data-i18n="kpiHeading">状态概览</h2>
-		<div class="kpi">
-			<span class="kpi-label" data-i18n="kpiLoaded">已加载</span>
-			<span class="kpi-value" id="kpi-loaded">–</span>
+	<section class="page" id="page-home" aria-labelledby="home-heading">
+		<h2 id="home-heading" data-i18n="overviewTitle">运行概览</h2>
+		<div class="cards">
+			<article class="card">
+				<h3 data-i18n="kernelLabel">内核</h3>
+				<p class="card-value" id="home-kernel">–</p>
+			</article>
+			<article class="card">
+				<h3 data-i18n="loadedLabel">已加载服务</h3>
+				<p class="card-value" id="kpi-loaded">–</p>
+			</article>
+			<article class="card">
+				<h3 data-i18n="healthyLabel">健康服务</h3>
+				<p class="card-value" id="kpi-healthy">–</p>
+			</article>
 		</div>
-		<div class="kpi">
-			<span class="kpi-label" data-i18n="kpiTotal">模块总数</span>
-			<span class="kpi-value" id="kpi-total">–</span>
-		</div>
-		<div class="kpi">
-			<span class="kpi-label" data-i18n="kpiUnloadable">可安全卸载</span>
-			<span class="kpi-value" id="kpi-unloadable">–</span>
-		</div>
+		<section class="card expandable" aria-labelledby="core-card-heading">
+			<details id="home-core-details">
+				<summary id="core-card-heading" data-i18n="coreStatusTitle">core 状态明细</summary>
+				<pre id="home-core-status" class="status-pre">—</pre>
+			</details>
+		</section>
+		<p class="loader-line" id="loader-line"></p>
+		<button type="button" class="btn btn-primary" id="refresh" data-i18n="refresh">刷新</button>
 	</section>
 
-	<section class="actions" aria-labelledby="actions-heading">
-		<h2 id="actions-heading" data-i18n="actionsTitle">全部模块</h2>
-		<div class="actions-row">
-			<button type="button" class="btn btn-primary" id="start-all" data-i18n="startAll">
-				一键启动全部
-			</button>
-			<button type="button" class="btn btn-secondary" id="stop-all" data-i18n="stopAll">
-				全部卸载
-			</button>
-			<button type="button" class="btn btn-ghost" id="refresh" data-i18n="refresh">刷新</button>
-		</div>
-	</section>
-
-	<section class="list" aria-labelledby="modules-heading">
-		<h2 id="modules-heading" data-i18n="modulesTitle">模块状态</h2>
+	<section class="page" id="page-services" aria-labelledby="services-heading" hidden>
+		<h2 id="services-heading" data-i18n="servicesTitle">服务</h2>
 		<ul class="module-list" id="module-list"></ul>
 		<p class="empty" id="module-empty" hidden data-i18n="emptyModules">
-			还没有读取到模块状态。
+			还没有读取到服务状态。
 		</p>
 	</section>
 
-	<section class="list" aria-labelledby="diag-heading">
-		<h2 id="diag-heading" data-i18n="diagTitle">诊断</h2>
+	<section class="page" id="page-diag" aria-labelledby="diag-heading" hidden>
+		<h2 id="diag-heading" data-i18n="diagTitle">诊断与日志</h2>
 		<div class="actions-row">
-			<button type="button" class="btn btn-secondary" data-cmd="cap" data-i18n="btnCap">
-				能力
-			</button>
-			<button type="button" class="btn btn-secondary" data-cmd="probe" data-i18n="btnProbe">
-				探测
-			</button>
-			<button type="button" class="btn btn-secondary" data-cmd="doctor --last-panic"
-				data-i18n="btnDoctor">Doctor</button>
-			<button type="button" class="btn btn-secondary" data-cmd="logs 100"
-				data-i18n="btnLogs">日志</button>
+			<button type="button" class="btn btn-secondary" data-cmd="cap" data-i18n="btnCap">能力</button>
+			<button type="button" class="btn btn-secondary" data-cmd="probe" data-i18n="btnProbe">探测</button>
+			<button type="button" class="btn btn-secondary" data-cmd="doctor --last-panic" data-i18n="btnDoctor">崩溃诊断</button>
+			<button type="button" class="btn btn-secondary" data-cmd="logs 100" data-i18n="btnLogs">全部日志</button>
 		</div>
+		<p class="hint" data-i18n="diagHint">每个服务卡片上的“日志”按钮只显示该服务的事件。</p>
 	</section>
 
 </main>
 
-<!-- Output works as a bottom sheet: the list stays visible behind it. -->
+<nav class="bottom-nav" role="tablist" aria-label="Sections">
+	<button type="button" class="nav-btn" id="nav-home" data-page="home" role="tab" aria-selected="true" data-i18n="navHome">概览</button>
+	<button type="button" class="nav-btn" id="nav-services" data-page="services" role="tab" aria-selected="false" data-i18n="navServices">服务</button>
+	<button type="button" class="nav-btn" id="nav-diag" data-page="diag" role="tab" aria-selected="false" data-i18n="navDiag">诊断</button>
+</nav>
+
 <div class="sheet-backdrop" id="sheet-backdrop" hidden></div>
 <section class="sheet" id="sheet" role="dialog" aria-modal="false"
 	aria-labelledby="sheet-title" hidden>
 	<div class="sheet-grab" aria-hidden="true"></div>
 	<div class="sheet-head">
-		<h2 id="sheet-title" data-i18n="outputTitle">输出</h2>
+		<h2 id="sheet-title" data-i18n="outputTitle">结果</h2>
 		<button type="button" class="icon-btn" id="sheet-close" data-i18n-label="close">
 			<span aria-hidden="true">✕</span>
 		</button>
@@ -98,9 +95,6 @@
 	</div>
 </section>
 
-<!-- Destructive-action confirmation.  Deliberately in-page: window.confirm()
-     is suppressed in many Android WebViews, which would make the button look
-     dead, and an accidental background tap must not start an unload. -->
 <div class="confirm-backdrop" id="confirm-backdrop" hidden></div>
 <section class="confirm" id="confirm" role="alertdialog" aria-modal="true"
 	aria-labelledby="confirm-text" hidden>

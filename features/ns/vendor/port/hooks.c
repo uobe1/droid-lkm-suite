@@ -2,6 +2,10 @@
 /* Experimental entry replacements for the validated target kernel. */
 #define pr_fmt(fmt) "droidspaces_ns: " fmt
 #include <linux/module.h>
+#include <linux/compiler.h>
+#include <linux/cred.h>
+#include <linux/mm.h>
+#include <linux/sched.h>
 #include <linux/stop_machine.h>
 #include <linux/kallsyms.h>
 #include <linux/pid_namespace.h>
@@ -237,10 +241,13 @@ struct ds_hook {
 	u32 patch[4];
 	u32 *original;
 	unsigned int patch_words;
+	bool passthrough;
+	unsigned long stub;
 };
 
-#define HOOK(name, target) { name, (unsigned long)(target), 0, { 0 }, { 0 }, NULL, 4 }
-#define HOOK_ORIGINAL(name, target, original) { name, (unsigned long)(target), 0, { 0 }, { 0 }, original, 4 }
+#define HOOK(name, target) { name, (unsigned long)(target), 0, { 0 }, { 0 }, NULL, 4, false, 0 }
+#define HOOK_ORIGINAL(name, target, original) { name, (unsigned long)(target), 0, { 0 }, { 0 }, original, 4, false, 0 }
+#define HOOK_PASSTHROUGH(name, target) { name, (unsigned long)(target), 0, { 0 }, { 0 }, NULL, 4, true, 0 }
 static struct ds_hook hooks[] = {
 #ifdef DS_USERNS_LIVE
 	HOOK_ORIGINAL("fuse_get_tree", ds_userns_fuse_get_tree, ds_userns_fuse_get_tree_original),
@@ -263,12 +270,12 @@ static struct ds_hook hooks[] = {
 	HOOK_ORIGINAL("do_set_acl", ds_userns_fuse_do_set_acl, ds_userns_fuse_do_set_acl_original),
 	HOOK_ORIGINAL("do_get_acl", ds_userns_fuse_do_get_acl, ds_userns_fuse_do_get_acl_original),
 	HOOK_ORIGINAL("sk_getsockopt", ds_userns_sk_getsockopt, ds_userns_sk_getsockopt_original),
-	HOOK("netlink_recvmsg", ds_userns_netlink_recvmsg),
-	HOOK("__scm_send", ds_userns_scm_send),
-	HOOK("unix_dgram_recvmsg", ds_userns_unix_dgram_recvmsg_entry),
-	HOOK("unix_seqpacket_recvmsg", ds_userns_unix_seqpacket_recvmsg),
-	HOOK("__unix_dgram_recvmsg", ds_userns_unix_dgram_recvmsg),
-	HOOK("unix_stream_read_generic", ds_userns_unix_stream_read_generic),
+	HOOK_PASSTHROUGH("netlink_recvmsg", ds_userns_netlink_recvmsg),
+	HOOK_PASSTHROUGH("__scm_send", ds_userns_scm_send),
+	HOOK_PASSTHROUGH("unix_dgram_recvmsg", ds_userns_unix_dgram_recvmsg_entry),
+	HOOK_PASSTHROUGH("unix_seqpacket_recvmsg", ds_userns_unix_seqpacket_recvmsg),
+	HOOK_PASSTHROUGH("__unix_dgram_recvmsg", ds_userns_unix_dgram_recvmsg),
+	HOOK_PASSTHROUGH("unix_stream_read_generic", ds_userns_unix_stream_read_generic),
 	HOOK("cgroup_init_fs_context", ds_userns_cgroup_init_fs_context),
 	HOOK("copy_cgroup_ns", ds_userns_copy_cgroup_ns),
 	HOOK("free_cgroup_ns", ds_userns_free_cgroup_ns),
@@ -376,6 +383,143 @@ static struct ds_hook proc_hooks[2];
  * never-run install cannot unpatch unrelated kernel text. */
 bool ds_hooks_active;
 
+#ifdef DS_USERNS_LIVE
+/*
+ * Persistent init-user-namespace dispatch for sleep-capable socket hooks.
+ *
+ * A task in init_user_ns needs none of the user-namespace translation: the
+ * module replacements perform identity mappings there.  Entering the module
+ * body anyway would park long-lived system service threads in module text
+ * (for example a blocking unix or netlink receive), holding a module
+ * reference and making rmmod answer EAGAIN forever.  Each pass-through hook
+ * instead patched to a small dispatcher allocated in executable memory that
+ * is intentionally never freed.  It compares current->cred->user_ns with
+ * init_user_ns and tail-jumps either to a relocated copy of the native
+ * prologue (also in that persistent block) or to the module body.  The
+ * init-ns path therefore has no return address in module text and holds no
+ * module reference while it blocks; the module can be restored and freed
+ * underneath it.  The non-init-user-ns path still enters the guarded body,
+ * so new calls fail closed once quiesce starts.
+ */
+#define DS_PASS_HOOK_SLOT 128
+#define DS_PASS_CODE_OFF 16
+#define DS_PASS_ORIGIN_OFF (DS_PASS_CODE_OFF + 64)
+#define DS_PASS_STUB_WORDS 16
+#define DS_PASS_ORIGIN_WORDS 8
+
+static void *(*ds_pass_execmem_alloc_fn)(int type, size_t size);
+static void *(*ds_pass_module_alloc_fn)(unsigned long size);
+static int (*ds_pass_set_memory_x_fn)(unsigned long addr, int numpages);
+static void (*ds_pass_flush_icache_fn)(unsigned long start, unsigned long end);
+static void *ds_pass_page;
+static unsigned int ds_pass_used;
+
+static __nocfi noinline void *ds_pass_execmem_alloc(size_t size)
+{
+	return ds_pass_execmem_alloc_fn(0, size);
+}
+
+static int ds_pass_init(void)
+{
+	ds_pass_execmem_alloc_fn = (void *)kallsyms_name_to_addr("execmem_alloc");
+	ds_pass_module_alloc_fn = (void *)kallsyms_name_to_addr("module_alloc");
+	ds_pass_set_memory_x_fn = (void *)kallsyms_name_to_addr("set_memory_x");
+	ds_pass_flush_icache_fn = (void *)kallsyms_name_to_addr("caches_clean_inval_pou");
+	if (!ds_pass_flush_icache_fn)
+		ds_pass_flush_icache_fn = (void *)kallsyms_name_to_addr("__flush_icache_range");
+	if (!ds_pass_flush_icache_fn)
+		ds_pass_flush_icache_fn = (void *)kallsyms_name_to_addr("flush_icache_range");
+	if (!ds_pass_set_memory_x_fn ||
+	    (!ds_pass_execmem_alloc_fn && !ds_pass_module_alloc_fn) ||
+	    !ds_pass_flush_icache_fn)
+		return -ENOENT;
+	return 0;
+}
+
+static u32 ds_pass_ldr_off(u32 rt, u32 rn, unsigned long off)
+{
+	return 0xf9400000u | (((u32)(off >> 3) & 0xfffu) << 10) |
+	       (rn << 5) | rt;
+}
+
+static int ds_pass_build_stub(struct ds_hook *hook)
+{
+	unsigned long task_cred = offsetof(struct task_struct, cred);
+	unsigned long cred_user_ns = offsetof(struct cred, user_ns);
+	unsigned long base, stub, origin, resume, page_end;
+	u32 words[DS_PASS_STUB_WORDS];
+	u32 origin_words[DS_PASS_ORIGIN_WORDS];
+	u32 cfi_hash = 0;
+	int j;
+
+	if (hook->stub)
+		return 0;
+	if ((task_cred & 7) || task_cred > 32760 ||
+	    (cred_user_ns & 7) || cred_user_ns > 32760)
+		return -EOPNOTSUPP;
+	if (!ds_pass_page) {
+		if (ds_pass_execmem_alloc_fn)
+			ds_pass_page = ds_pass_execmem_alloc(PAGE_SIZE);
+		else
+			ds_pass_page = ds_pass_module_alloc_fn(PAGE_SIZE);
+		if (!ds_pass_page)
+			return -ENOMEM;
+		if (ds_pass_set_memory_x_fn((unsigned long)ds_pass_page, 1)) {
+			ds_pass_page = NULL;
+			return -EIO;
+		}
+	}
+	if ((ds_pass_used + 1) * DS_PASS_HOOK_SLOT > PAGE_SIZE)
+		return -ENOSPC;
+	base = (unsigned long)ds_pass_page + ds_pass_used * DS_PASS_HOOK_SLOT;
+	stub = base + DS_PASS_CODE_OFF;
+	origin = base + DS_PASS_ORIGIN_OFF;
+	if (IS_ENABLED(CONFIG_CFI_CLANG) &&
+	    safe_read(&cfi_hash, (const void *)(hook->replacement - sizeof(u32)),
+		      sizeof(cfi_hash)))
+		return -EFAULT;
+	memset((void *)base, 0, DS_PASS_HOOK_SLOT);
+	memcpy((void *)(stub - sizeof(u32)), &cfi_hash, sizeof(cfi_hash));
+
+	words[0] = 0xd5384109; /* mrs x9, sp_el0 */
+	words[1] = ds_pass_ldr_off(9, 9, task_cred);
+	words[2] = ds_pass_ldr_off(9, 9, cred_user_ns);
+	words[3] = 0x580000ea; /* ldr x10, init_user_ns literal */
+	words[4] = 0xeb0a013f; /* cmp x9, x10 */
+	words[5] = 0x54000061; /* b.ne body literal */
+	words[6] = 0x580000d0; /* ldr x16, origin literal */
+	words[7] = 0xd61f0200; /* br x16 */
+	words[8] = 0x580000d0; /* ldr x16, body literal */
+	words[9] = 0xd61f0200; /* br x16 */
+	words[10] = lower_32_bits((unsigned long)&init_user_ns);
+	words[11] = upper_32_bits((unsigned long)&init_user_ns);
+	words[12] = lower_32_bits(origin);
+	words[13] = upper_32_bits(origin);
+	words[14] = lower_32_bits(hook->replacement);
+	words[15] = upper_32_bits(hook->replacement);
+	memcpy((void *)stub, words, sizeof(words));
+
+	for (j = 0; j < 4; j++)
+		origin_words[j] = hook->saved[j];
+	origin_words[4] = 0x58000050; /* ldr x16, .+8 */
+	origin_words[5] = 0xd61f0200; /* br x16 */
+	resume = hook->address + sizeof(hook->saved);
+	origin_words[6] = lower_32_bits(resume);
+	origin_words[7] = upper_32_bits(resume);
+	memcpy((void *)origin, origin_words, sizeof(origin_words));
+
+	page_end = (unsigned long)ds_pass_page + PAGE_SIZE;
+	if (origin + sizeof(origin_words) > page_end)
+		return -ENOSPC;
+	ds_pass_flush_icache_fn(stub, origin + sizeof(origin_words));
+	ds_pass_used++;
+	hook->stub = stub;
+	pr_info("init-userns pass-through stub for %s at %px\n",
+		hook->name, (void *)stub);
+	return 0;
+}
+#endif
+
 static bool movable_prologue(u32 op)
 {
 	/* NOP/PACIASP; SCS push; stack allocation/frame pointer; stack stores, no PC operands. */
@@ -478,7 +622,7 @@ static int prepare_hook(struct ds_hook *hook)
 			    (op & 0xfc000000) == 0x14000000) {
 				/* A 12-byte leaf can use ADRP/ADD/BR within 4 GiB.
 				 * Keep the fourth word (often the next KCFI hash). */
-				if (i == 2 && !hook->original) {
+				if (i == 2 && !hook->original && !hook->passthrough) {
 					short_entry = true;
 					break;
 				}
@@ -493,7 +637,7 @@ static int prepare_hook(struct ds_hook *hook)
 			}
 		}
 	}
-	if (hook->original) {
+	if (hook->original || hook->passthrough) {
 		unsigned int i;
 		for (i = 0; i < ARRAY_SIZE(hook->saved); i++) {
 			if (!movable_prologue(hook->saved[i])) {
@@ -521,6 +665,16 @@ static int prepare_hook(struct ds_hook *hook)
 	hook->patch[1] = 0xd61f0200;
 	hook->patch[2] = lower_32_bits(hook->replacement);
 	hook->patch[3] = upper_32_bits(hook->replacement);
+#ifdef DS_USERNS_LIVE
+	if (hook->passthrough) {
+		int ret = ds_pass_build_stub(hook);
+
+		if (ret)
+			return ret;
+		hook->patch[2] = lower_32_bits(hook->stub);
+		hook->patch[3] = upper_32_bits(hook->stub);
+	}
+#endif
 	return 0;
 }
 
@@ -616,6 +770,13 @@ int ds_hooks_prepare(void)
 
 	if (IS_ENABLED(CONFIG_ARM64_BTI_KERNEL) || init_pid_ns.ns.ops)
 		return -EOPNOTSUPP;
+#ifdef DS_USERNS_LIVE
+	ret = ds_pass_init();
+	if (ret) {
+		pr_err("init-userns pass-through support unavailable: %d\n", ret);
+		return ret;
+	}
+#endif
 	ret = prepare_callback_hooks();
 	if (ret)
 		return ret;

@@ -259,7 +259,7 @@ def parse_hook_entries(hooks_src, files, aliases=None):
         hooks_src, r"static\s+struct\s+ds_hook\s+hooks\[\]\s*=\s*\{"
     )
     for m in re.finditer(
-        r"HOOK(?:_ORIGINAL)?\(\s*\"([^\"]+)\"\s*,\s*([A-Za-z0-9_]+)",
+        r"HOOK(?:_ORIGINAL|_PASSTHROUGH)?\(\s*\"([^\"]+)\"\s*,\s*([A-Za-z0-9_]+)",
         hooks_region,
     ):
         entries.append({
@@ -823,6 +823,76 @@ class HookGuardAuditTest(unittest.TestCase):
 
     def test_tracked_exemptions_have_rationales_and_installed_targets(self):
         self.assertEqual(validate_exemptions(EXEMPT, self.targets), [])
+
+    def test_passthrough_hooks_cover_init_ns_socket_family(self):
+        entries = parse_hook_entries(self.hooks_src, self.files)
+        hooks_region = _initializer_region(
+            self.hooks_src, r"static\s+struct\s+ds_hook\s+hooks\[\]\s*=\s*\{"
+        )
+        found = dict(re.findall(
+            r"HOOK_PASSTHROUGH\(\s*\"([^\"]+)\"\s*,\s*([A-Za-z0-9_]+)\s*\)",
+            hooks_region,
+        ))
+        self.assertEqual(found, {
+            "netlink_recvmsg": "ds_userns_netlink_recvmsg",
+            "__scm_send": "ds_userns_scm_send",
+            "unix_dgram_recvmsg": "ds_userns_unix_dgram_recvmsg_entry",
+            "unix_seqpacket_recvmsg": "ds_userns_unix_seqpacket_recvmsg",
+            "__unix_dgram_recvmsg": "ds_userns_unix_dgram_recvmsg",
+            "unix_stream_read_generic": "ds_userns_unix_stream_read_generic",
+        })
+        for name, target in found.items():
+            self.assertTrue(
+                any(e["name"] == name and e["target"] == target
+                    for e in entries),
+                f"pass-through entry {name} missing from audit inventory",
+            )
+
+    def test_passthrough_dispatch_is_persistent_and_checks_init_ns(self):
+        for token in (
+            "HOOK_PASSTHROUGH",
+            "DS_PASS_HOOK_SLOT",
+            "execmem_alloc",
+            "set_memory_x",
+            "offsetof(struct task_struct, cred)",
+            "offsetof(struct cred, user_ns)",
+            "&init_user_ns",
+            "0xd5384109",  # mrs x9, sp_el0 (current)
+            "0x580000ea",  # ldr x10, init_user_ns literal
+            "0xeb0a013f",  # cmp x9, x10
+            "0x54000061",  # b.ne to the module body
+            "0x580000d0",  # ldr x16, origin/body literal
+            "0xd61f0200",  # br x16
+            "caches_clean_inval_pou",
+            "ds_pass_flush_icache_fn(stub",
+            "hook->stub = stub",
+        ):
+            self.assertIn(token, self.hooks_src)
+        # The dispatcher and relocated native prologue must outlive the module:
+        # freeing them would reopen the unload race the stub removes.
+        self.assertNotIn("execmem_free", self.hooks_src)
+        self.assertNotIn("module_free", self.hooks_src)
+        # The init-ns path tail-jumps to the persistent origin block; the
+        # non-init path jumps to the guarded module replacement body.
+        stub = self.hooks_src[self.hooks_src.index("words[10] = lower_32_bits"):
+                              self.hooks_src.index("memcpy((void *)stub")]
+        self.assertIn("&init_user_ns", stub)
+        self.assertIn("lower_32_bits(origin)", stub)
+        self.assertIn("lower_32_bits(hook->replacement)", stub)
+
+    def test_passthrough_hook_body_guard_remains_fail_closed(self):
+        for target in (
+            "ds_userns_netlink_recvmsg",
+            "ds_userns_scm_send",
+            "ds_userns_unix_dgram_recvmsg_entry",
+            "ds_userns_unix_seqpacket_recvmsg",
+            "ds_userns_unix_dgram_recvmsg",
+            "ds_userns_unix_stream_read_generic",
+        ):
+            kind = self.audit["guarded"].get(target)
+            self.assertIsNotNone(kind, f"{target} lost its shared guard")
+            self.assertIn("DS_GUARD_RETURN", kind,
+                          f"{target} must fail closed for non-init user ns")
 
 
 if __name__ == "__main__":

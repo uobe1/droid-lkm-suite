@@ -45,6 +45,27 @@ function assert(cond, message) {
 	if (!cond) throw new Error(message);
 }
 
+function findButtons(root) {
+	const out = [];
+	(function walk(node) {
+		if (!node) return;
+		if (node.tagName === "BUTTON") out.push(node);
+		(node.children || []).forEach(walk);
+	})(root);
+	return out;
+}
+
+function rowFor(list, name) {
+	return (list.children || []).find((li) => {
+		let found = false;
+		(function walk(node) {
+			if (node && node.textContent === name) found = true;
+			((node && node.children) || []).forEach(walk);
+		})(li);
+		return found;
+	});
+}
+
 /* ---------------- minimal DOM ---------------- */
 
 function makeClassList() {
@@ -382,14 +403,22 @@ async function main() {
 		await settle(20);
 		const list = ctx.document.getElementById("module-list");
 		assert(list.children.length === 3, "expected 3 rows, got " + list.children.length);
-		const kpis = [
-			ctx.document.getElementById("kpi-loaded").textContent,
-			ctx.document.getElementById("kpi-total").textContent,
-			ctx.document.getElementById("kpi-unloadable").textContent,
-		];
-		assert(kpis[0] === "2", "loaded KPI should be 2, got " + kpis[0]);
-		assert(kpis[1] === "3", "total KPI should be 3, got " + kpis[1]);
-		assert(kpis[2] === "1", "unloadable KPI should be 1, got " + kpis[2]);
+		assert(ctx.document.getElementById("kpi-loaded").textContent === "2/3",
+			"loaded KPI should be 2/3, got " + ctx.document.getElementById("kpi-loaded").textContent);
+		assert(ctx.document.getElementById("kpi-healthy").textContent === "1",
+			"healthy KPI should be 1, got " + ctx.document.getElementById("kpi-healthy").textContent);
+		assert(ctx.document.getElementById("kpi-unloadable") === null,
+			"misleading unloadable KPI must be removed");
+	});
+
+	await check("service panel has no bulk start-all/stop-all controls", () => {
+		assert(!/start-all|stop-all|startAll|stopAll|一键启动|全部卸载/.test(html),
+			"index.html must not expose bulk start-all/stop-all actions");
+		const app = fs.readFileSync(APP, "utf8");
+		assert(!/dnskctl start-all|dnskctl stop-all/.test(app),
+			"app.js must not issue bulk start-all/stop-all commands");
+		assert(/class="bottom-nav"/.test(html), "bottom navigation missing");
+		assert(/data-page="services"/.test(html), "services page navigation missing");
 	});
 
 	await check("missing bridge disables every action and says so", async () => {
@@ -399,50 +428,70 @@ async function main() {
 		const banner = ctx.document.getElementById("bridge");
 		assert(/unavailable|不可用/i.test(banner.textContent),
 			"bridge banner should report the missing bridge: " + banner.textContent);
-		const startAll = ctx.document.getElementById("start-all");
-		assert(startAll.disabled === true, "start-all must be disabled without the bridge");
+		const refresh = ctx.document.getElementById("refresh");
+		assert(refresh.disabled === true, "refresh must be disabled without the bridge");
 	});
 
-	await check("start-all and stop-all map to the documented dnskctl commands", async () => {
+	await check("per-service actions map to dnskctl start/stop/restart/reload", async () => {
 		const seen = [];
 		const bridge = makeBridge((command) => {
 			seen.push(command);
 			if (command.indexOf("monitor --json") >= 0) {
-				return { errno: 0, stdout: JSON.stringify({ modules: {} }), stderr: "" };
+				return {
+					errno: 0,
+					stdout: JSON.stringify({
+						kmi: "android16-6.12",
+						core_loaded: true,
+						services: {
+							ns: { state: "loaded", health: "ready", refcnt: "0", holders: "", deps: ["core"], dependants: ["ipset"] },
+							ipset: { state: "absent", health: "stopped", refcnt: "-", holders: "", deps: ["core", "ns"], dependants: [] },
+						},
+					}),
+					stderr: "",
+				};
 			}
 			return { errno: 0, stdout: "ok\n", stderr: "" };
 		});
 		const dom = buildDom(html);
 		const ctx = loadApp(dom, bridge, null);
 		await settle(20);
-		ctx.document.getElementById("start-all").click();
-		/* Wait for the run to finish: the page refuses a second command while
-		 * one is in flight, so clicking stop-all too early would test the busy
-		 * guard instead of the confirmation flow. */
-		for (let i = 0; i < 20 && !seen.some((c) => /dnskctl start-all$/.test(c)); i += 1) {
-			await settle(10);
-		}
-		assert(seen.some((c) => /dnskctl start-all$/.test(c)),
-			"start-all command not issued: " + JSON.stringify(seen));
-		await settle(30);
-
-		/* stop-all is destructive: it must ask first and stay silent until the
-		 * user confirms.  A test that only checks "the command ran" would pass
-		 * even if the confirmation was skipped entirely. */
-		const before = seen.length;
-		ctx.document.getElementById("stop-all").click();
-		await settle(30);
-		assert(!seen.some((c) => /dnskctl stop-all$/.test(c)),
-			"stop-all must not run before confirmation: " + JSON.stringify(seen));
+		const list = ctx.document.getElementById("module-list");
+		const nsRow = rowFor(list, "ns");
+		assert(nsRow, "ns row missing");
+		const stopButton = findButtons(nsRow).find((b) => b.textContent === "Stop");
+		assert(stopButton, "stop button missing on loaded ns row");
+		stopButton.click();
+		await settle(20);
+		assert(!seen.some((c) => /dnskctl stop ns$/.test(c)),
+			"stop must not run before confirmation: " + JSON.stringify(seen));
 		assert(ctx.document.getElementById("confirm").hidden === false,
 			"confirmation dialog should be visible");
-
 		ctx.document.getElementById("confirm-ok").click();
-		await settle(30);
-		assert(seen.some((c) => /dnskctl stop-all$/.test(c)),
-			"stop-all should run after confirmation: " + JSON.stringify(seen));
-		assert(ctx.document.getElementById("confirm").hidden === true,
-			"confirmation dialog should close once answered");
+		await settle(40);
+		assert(seen.some((c) => /dnskctl stop ns$/.test(c)),
+			"stop ns should run after confirmation: " + JSON.stringify(seen));
+
+		await settle(20);
+		const list2 = ctx.document.getElementById("module-list");
+		const nsRow2 = rowFor(list2, "ns");
+		const reloadButton = findButtons(nsRow2).find((b) => b.textContent === "Reload");
+		assert(reloadButton, "reload button missing on loaded ns row");
+		reloadButton.click();
+		await settle(40);
+		assert(seen.some((c) => /dnskctl reload ns$/.test(c)),
+			"reload must call dnskctl reload: " + JSON.stringify(seen));
+
+		await settle(20);
+		const list3 = ctx.document.getElementById("module-list");
+		const ipsetRow = rowFor(list3, "ipset");
+		const startButton = findButtons(ipsetRow).find((b) => b.textContent === "Start");
+		assert(startButton, "start button missing on absent ipset row");
+		startButton.click();
+		await settle(40);
+		assert(seen.some((c) => /dnskctl start ipset$/.test(c)),
+			"start ipset should call dnskctl start: " + JSON.stringify(seen));
+		assert(!seen.some((c) => /start-all|stop-all/.test(c)),
+			"bulk commands must never be issued: " + JSON.stringify(seen));
 	});
 
 	/* Report */

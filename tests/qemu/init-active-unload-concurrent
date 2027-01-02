@@ -47,6 +47,7 @@ echo "DNSK_UNLOAD_CONC_BOOT $(cat /proc/sys/kernel/osrelease)"
 ls "$KO"/dnsk_*.ko >/dev/null 2>&1 || fail module_layout_missing
 [ -x /ns_hammer ] || fail ns_hammer_missing
 [ -x /fuse_test ] || fail fuse_test_missing
+[ -x /ns_hold ] || fail ns_hold_missing
 
 # Load every module; ns/devtmpfs/netfilter need gki=1 activate=1, exactly like
 # the device gate.
@@ -69,6 +70,26 @@ echo "DNSK_LSMOD_ALL_PRESENT"
 "$BB" sleep 2
 idle_ref=$("$BB" awk "\$1==\"dnsk_ns\"{print \$3}" /proc/modules 2>/dev/null)
 echo "DNSK_NS_REFCNT_IDLE=${idle_ref:-?}"
+
+# Persistent init-user-namespace blocked readers, equivalent to the Android
+# system service threads that block in the userns receive hooks on a real
+# device.  They stay alive across the whole unload attempt.
+/ns_hold > /tmp/ns_hold.log 2>&1 &
+ns_hold=$!
+hold_wait=0
+while [ "$hold_wait" -lt 10 ]; do
+	if "$BB" grep -q 'DNSK_NS_HOLD_READY' /tmp/ns_hold.log 2>/dev/null; then
+		break
+	fi
+	sleep 1
+	hold_wait=$((hold_wait + 1))
+done
+if ! "$BB" grep -q 'DNSK_NS_HOLD_READY' /tmp/ns_hold.log 2>/dev/null; then
+	"$BB" cat /tmp/ns_hold.log 2>/dev/null
+	fail ns_hold_not_ready
+fi
+kill -0 "$ns_hold" 2>/dev/null || fail ns_hold_died
+echo "DNSK_NS_HOLD_READY_OK"
 
 # Window for every unload-safety judgement: nothing before this line counts.
 cursor=$("$BB" dmesg 2>/dev/null | "$BB" wc -l)
@@ -166,6 +187,8 @@ while [ "$tries" -lt 60 ]; do
 	rc=$?
 	if [ "$rc" -eq 0 ]; then
 		echo "DNSK_UNLOAD_NS_OK tries=$tries eagain=$eagains"
+		kill -0 "$ns_hold" 2>/dev/null || fail ns_hold_died_before_unload
+		echo "DNSK_INITNS_HOLD_OK"
 		ns_ok=1
 		break
 	fi
@@ -220,6 +243,9 @@ if [ "$hammer_stopped" -eq 0 ]; then
 	check_hammer
 	echo "DNSK_HAMMER_STOPPED"
 fi
+"$BB" killall ns_hold 2>/dev/null
+kill "$ns_hold" 2>/dev/null
+wait "$ns_hold" 2>/dev/null
 
 for m in tmpfsx cgpids ipset netfilter devtmpfs core; do
 	if [ "$m" = "cgpids" ]; then
@@ -268,6 +294,36 @@ if "$BB" unshare -p -f true 2>/dev/null; then
 	fail pid_ns_still_creatable
 fi
 echo "DNSK_POST_NS_RESTORED"
+
+# Reload cycle: load core and ns again, start fresh persistent init-ns
+# blocked readers while the reloaded hooks are active, verify the feature row
+# returns, then unload ns while the readers stay alive and unload core.
+/ksud insmod "$KO/dnsk_core.ko" || fail reload_core
+/ksud insmod "$KO/dnsk_ns.ko" gki=1 activate=1 || fail reload_ns
+"$BB" grep -q 'feature ns' /proc/dnsk/status || fail reload_ns_feature
+echo "DNSK_RELOAD_NS_OK"
+/ns_hold > /tmp/ns_hold2.log 2>&1 &
+ns_hold2=$!
+hold_wait=0
+while [ "$hold_wait" -lt 10 ]; do
+	if "$BB" grep -q 'DNSK_NS_HOLD_READY' /tmp/ns_hold2.log 2>/dev/null; then
+		break
+	fi
+	sleep 1
+	hold_wait=$((hold_wait + 1))
+done
+if ! "$BB" grep -q 'DNSK_NS_HOLD_READY' /tmp/ns_hold2.log 2>/dev/null; then
+	fail reload_hold_not_ready
+fi
+echo "DNSK_RELOAD_HOLD_OK"
+rmmod dnsk_ns 2>/dev/null || "$BB" rmmod dnsk_ns || fail reload_unload_ns
+kill -0 "$ns_hold2" 2>/dev/null || fail reload_hold_died
+echo "DNSK_RELOAD_UNLOAD_OK"
+rmmod dnsk_core 2>/dev/null || "$BB" rmmod dnsk_core || fail reload_unload_core
+"$BB" killall ns_hold 2>/dev/null
+kill "$ns_hold2" 2>/dev/null
+wait "$ns_hold2" 2>/dev/null
+echo "DNSK_RELOAD_CYCLE_OK"
 
 echo "DNSK_QEMU_OK"
 "$BB" poweroff -f

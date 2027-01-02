@@ -86,8 +86,7 @@ features/<name>/
 
 | 位置 | 作用 | 漏掉的表现 |
 |---|---|---|
-| `MODULE_ORDER` | `start-all` 的遍历顺序 | **静默跳过**, 不加载也不报错 |
-| `stop-all` 的逆序表 | 卸载顺序 | 轮到卸 core 时仍有 feature 在, 报 "feature modules still loaded" |
+| `tools/dnskctl` 的服务表 (`SERVICE_ORDER`/`service_deps`) | 服务依赖与启动/停止顺序 | 未登记的 feature 无法被 `start`/`stop` 管理; 卸载被依赖服务时 `stop` 拒绝并报 loaded dependant |
 | `monitor` 的列表 (含 JSON 分支) | 状态展示 | 已加载却显示为 absent |
 | `do_profile` | profile 展开 | 任何 profile 都无法包含它 |
 | `do_preflight` 的 `case` | 专项 + ABI stamp 校验 | **静默跳过校验**(比拒绝更危险: 错 ABI 的 .ko 也会被放进 insmod) |

@@ -5,7 +5,7 @@
 #   1. load every shipped module through dnskctl (the same entry point the
 #      WebUI uses), so the CLI itself is under test, not a hand-written insmod;
 #   2. verify `dnskctl monitor --json` reports what the kernel actually has;
-#   3. unload everything with `dnskctl stop-all`, which restores hooks first;
+#   3. unload every service with `dnskctl stop <services...>`, which restores hooks first;
 #   4. prove nothing panicked, no hook stayed behind, and the kernel keeps
 #      running after the code is gone (the definition of a safe rmmod).
 #
@@ -150,14 +150,14 @@ echo "DNSK_STATUS_NS_OK"
 unshare -p -i -u -f /bin/sh -c 'echo "DNSK_NS_LIVE=$$"' || fail ns_unshare
 echo "DNSK_NS_UNSHARE_OK"
 
-echo "== stop-all =="
+echo "== stop all services =="
 # Give RCU a moment to run the namespace/callback teardown callbacks before the
 # modules are asked to leave.
 "$BB" sleep 2
 # Everything from here on is judged on its own: warnings raised while the
 # modules were loading belong to the load path, not to unload safety.
 unload_cursor=$(dmesg_cursor)
-"$CTL" stop-all
+"$CTL" stop tmpfsx cgpids ipset netfilter devtmpfs ns core
 stop_rc=$?
 echo "DNSK_STOP_ALL_RC=$stop_rc"
 
@@ -165,7 +165,7 @@ echo "DNSK_STOP_ALL_RC=$stop_rc"
 cat /tmp/after.txt
 "$BB" grep -q '^core absent' /tmp/after.txt || fail core_still_loaded
 for f in ns devtmpfs netfilter ipset cgpids tmpfsx; do
-	"$BB" grep -q "^$f absent" /tmp/after.txt || fail "$f still loaded after stop-all"
+	"$BB" grep -q "^$f absent" /tmp/after.txt || fail "$f still loaded after stop"
 done
 echo "DNSK_UNLOAD_ALL_OK"
 

@@ -637,3 +637,110 @@ body {
 		border-color: color-mix(in srgb, var(--danger) 40%, transparent);
 	}
 }
+
+/* Service-management layout: overview cards, expandable rows, bottom nav. */
+.page[hidden] {
+	display: none;
+}
+
+.cards {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+	gap: 10px;
+	margin-bottom: 12px;
+}
+
+.card {
+	border: 1px solid currentColor;
+	border-radius: 12px;
+	padding: 12px;
+	margin-bottom: 12px;
+}
+
+.card h3 {
+	margin: 0 0 6px;
+	font-size: 0.85rem;
+	font-weight: 600;
+}
+
+.card-value {
+	margin: 0;
+	font-size: 1.1rem;
+	font-weight: 700;
+	word-break: break-word;
+}
+
+.status-pre,
+.service-details {
+	white-space: pre-wrap;
+	word-break: break-word;
+	font-size: 0.8rem;
+	margin: 6px 0 0;
+}
+
+.loader-line,
+.hint {
+	font-size: 0.8rem;
+	margin: 6px 0 12px;
+}
+
+.module-item {
+	display: block;
+}
+
+.module-actions {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 8px;
+	margin-top: 8px;
+}
+
+.module-action {
+	min-height: 44px;
+	min-width: 72px;
+	padding: 8px 12px;
+	border-radius: 10px;
+	border: 1px solid currentColor;
+	background: transparent;
+	color: inherit;
+	font-size: 0.9rem;
+}
+
+.module-name .icon-btn {
+	margin-left: 8px;
+	min-width: 44px;
+	min-height: 44px;
+}
+
+.bottom-nav {
+	position: fixed;
+	left: 0;
+	right: 0;
+	bottom: 0;
+	display: flex;
+	gap: 8px;
+	padding: 8px 12px calc(8px + env(safe-area-inset-bottom));
+	border-top: 1px solid currentColor;
+	background: Canvas;
+	color: CanvasText;
+	z-index: 20;
+}
+
+.nav-btn {
+	flex: 1;
+	min-height: 48px;
+	border: 0;
+	border-radius: 10px;
+	background: transparent;
+	color: inherit;
+	font-size: 0.95rem;
+}
+
+.nav-btn[aria-selected="true"] {
+	font-weight: 700;
+	text-decoration: underline;
+}
+
+.shell {
+	padding-bottom: 88px;
+}

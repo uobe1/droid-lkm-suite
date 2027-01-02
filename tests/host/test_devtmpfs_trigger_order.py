@@ -21,6 +21,7 @@ cannot and does not claim that.
 
 import ctypes
 import pathlib
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -50,7 +51,16 @@ def _between(text, begin, end):
     return text[i + len(begin):j]
 
 
+def _host_cc():
+    for name in ("gcc", "clang", "cc"):
+        path = shutil.which(name)
+        if path:
+            return path
+    raise unittest.SkipTest("no host C compiler available")
+
+
 def setUpModule():
+    cc = _host_cc()
     tmp = tempfile.TemporaryDirectory()
     _STATE["tmp"] = tmp
     d = pathlib.Path(tmp.name)
@@ -61,7 +71,7 @@ def setUpModule():
     (d / "shim.c").write_text(shim)
     so = d / "libtrigger.so"
     r = subprocess.run(
-        ["gcc", "-shared", "-fPIC", "-O2", "-Wall", "-Wextra",
+        [cc, "-shared", "-fPIC", "-O2", "-Wall", "-Wextra",
          "-o", str(so), str(d / "shim.c")],
         capture_output=True, text=True)
     if r.returncode != 0:
@@ -126,7 +136,7 @@ int main(void)
     (d / "sim.c").write_text(sim)
     exe = d / "sim"
     r = subprocess.run(
-        ["gcc", "-std=c11", "-O2", "-Wall", "-Wextra",
+        [cc, "-std=c11", "-O2", "-Wall", "-Wextra",
          "-I", str(HEADER.parent), "-o", str(exe), str(d / "sim.c")],
         capture_output=True, text=True)
     if r.returncode != 0:

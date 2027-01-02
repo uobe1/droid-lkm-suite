@@ -248,5 +248,82 @@ class UnloadLoaderValidationTests(unittest.TestCase):
         self.assertIn("DNSK_LOADER must be ksud or lkmins", proc.stderr)
 
 
+class ServiceModelTests(unittest.TestCase):
+    def _run(self, *args, env_extra=None):
+        sh = shutil.which("sh")
+        if not sh:
+            self.skipTest("no POSIX shell")
+        env = dict(os.environ)
+        env.pop("DNSK_LOADER", None)
+        if env_extra:
+            env.update(env_extra)
+        return subprocess.run(
+            [sh, str(ROOT / "tools" / "dnskctl"), *args],
+            text=True, capture_output=True, env=env, check=False,
+        )
+
+    def test_bulk_commands_removed_from_cli_and_webui(self):
+        text = (ROOT / "tools" / "dnskctl").read_text()
+        self.assertNotIn("start-all", text)
+        self.assertNotIn("stop-all", text)
+        for sym in ("do_start()", "do_stop()", "do_restart()", "do_reload()",
+                    "do_status()", "do_config()", "do_catalog()"):
+            self.assertIn(sym, text)
+        html = (ROOT / "ksu" / "webroot" / "index.html").read_text()
+        self.assertNotIn("start-all", html)
+        self.assertNotIn("stop-all", html)
+        self.assertNotIn("btn-primary", html.replace("btn-primary", "", 1))
+        page = (ROOT / "docs" / "api" / "userspace.md").read_text()
+        self.assertNotIn("start-all", page)
+        self.assertNotIn("stop-all", page)
+        for row in ("`start <service...>`", "`stop <service...>`",
+                    "`restart <service...>`", "`reload <service...>`"):
+            self.assertIn(row, page)
+
+    def test_reload_reports_unavailable_with_exit_3(self):
+        proc = self._run("reload", "ns")
+        self.assertEqual(proc.returncode, 3, proc.stdout + proc.stderr)
+        self.assertIn("not implemented", proc.stderr)
+
+    def test_unknown_service_is_a_usage_error(self):
+        proc = self._run("start", "not-a-service")
+        self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
+        self.assertIn("unknown service", proc.stderr)
+
+    def test_config_reports_effective_loader_and_source(self):
+        proc = self._run("config", "--json")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        data = json.loads(proc.stdout)
+        self.assertEqual(data["loader"], "lkmins")
+        self.assertEqual(data["source"], "default")
+        proc = self._run("config", "--json", env_extra={"DNSK_LOADER": "ksud"})
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        data = json.loads(proc.stdout)
+        self.assertEqual(data["loader"], "ksud")
+        self.assertEqual(data["source"], "env:DNSK_LOADER")
+
+    def test_status_json_exposes_services_and_loader(self):
+        proc = self._run("status", "--json")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        data = json.loads(proc.stdout)
+        self.assertEqual(data["loader"]["name"], "lkmins")
+        for service in ("core", "ns", "devtmpfs", "netfilter",
+                        "ipset", "cgpids", "tmpfsx"):
+            self.assertIn(service, data["services"])
+            entry = data["services"][service]
+            for key in ("state", "health", "refcnt", "holders",
+                        "deps", "dependants"):
+                self.assertIn(key, entry)
+        self.assertEqual(data["services"]["ipset"]["deps"], ["core", "ns"])
+        self.assertIn("core", data["services"]["ns"]["deps"])
+
+    def test_catalog_lists_dependency_graph(self):
+        proc = self._run("catalog", "--json")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        data = json.loads(proc.stdout)
+        self.assertIn("ns", data["services"]["ipset"]["deps"])
+        self.assertIn("ipset", data["services"]["ns"]["dependants"])
+
+
 if __name__ == "__main__":
     unittest.main()

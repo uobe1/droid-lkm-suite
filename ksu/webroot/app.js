@@ -2,13 +2,9 @@
  *
  * KernelSU module WebUI for droid-lkm-suite.
  *
- * The bridge contract is the one KernelSU documents for `kernelsu.spawn` /
- * `kernelsu.exec`:  ksu.exec(command, jsonOptions, callbackName) and the
- * manager then calls window[callbackName](errno, stdout, stderr).  It is NOT a
- * Promise API.  Calling it as if it returned a Promise resolves to undefined
- * immediately, which is exactly the "every command shows no output" bug this
- * rewrite fixes.
- *
+ * The bridge contract is the one KernelSU documents for `kernelsu.exec`:
+ * ksu.exec(command, jsonOptions, callbackName) and the manager calls
+ * window[callbackName](errno, stdout, stderr).  It is NOT a Promise API.
  * Nothing here fabricates a result: without the bridge every action is
  * disabled, and output always shows the real errno/stdout/stderr.
  */
@@ -20,6 +16,15 @@
 	var LANG_KEY = "dnsk.webui.lang";
 	var POLL_MS = 4000;
 	var MODULES = ["core", "ns", "devtmpfs", "netfilter", "ipset", "cgpids", "tmpfsx"];
+	var DEPS = {
+		core: [],
+		ns: ["core"],
+		devtmpfs: ["core"],
+		netfilter: ["core"],
+		ipset: ["core", "ns"],
+		cgpids: ["core"],
+		tmpfsx: ["core"]
+	};
 
 	var I18N = {
 		zh: {
@@ -28,36 +33,46 @@
 			bridgeChecking: "正在检测 KSU WebUI 桥…",
 			bridgeOk: "KSU WebUI 桥可用，命令通过 dnskctl 以 root 执行",
 			bridgeMissing: "KSU WebUI 桥不可用（缺少 window.ksu.exec）。所有操作已禁用，本页不会显示任何虚构结果。",
-			kpiHeading: "状态概览",
-			kpiLoaded: "已加载",
-			kpiTotal: "模块总数",
-			kpiUnloadable: "可安全卸载",
-			actionsTitle: "全部模块",
-			startAll: "一键启动全部",
-			stopAll: "全部卸载",
+			overviewTitle: "运行概览",
+			kernelLabel: "内核",
+			loadedLabel: "已加载服务",
+			healthyLabel: "健康服务",
+			coreStatusTitle: "core 状态明细",
+			servicesTitle: "服务",
+			diagTitle: "诊断与日志",
+			diagHint: "每个服务卡片上的“日志”按钮只显示该服务的事件。",
+			navHome: "概览",
+			navServices: "服务",
+			navDiag: "诊断",
 			refresh: "刷新",
-			modulesTitle: "模块状态",
-			diagTitle: "诊断",
-			emptyModules: "还没有读取到模块状态。",
-			outputTitle: "输出",
+			emptyModules: "还没有读取到服务状态。",
+			outputTitle: "结果",
 			close: "关闭",
 			btnCap: "能力",
 			btnProbe: "探测",
-			btnDoctor: "Doctor",
-			btnLogs: "日志",
+			btnDoctor: "崩溃诊断",
+			btnLogs: "全部日志",
 			absent: "未加载",
-			unloadable: "可卸载",
-			locked: "需重启",
-			load: "加载",
-			unload: "卸载",
+			loaded: "已加载",
+			ready: "健康",
+			referenced: "有引用",
+			stopped: "已停止",
+			start: "启动",
+			stop: "停止",
+			restart: "重启",
+			reload: "重载",
+			logs: "日志",
 			refcnt: "引用",
 			holders: "被引用",
+			deps: "依赖",
+			dependants: "被依赖",
+			healthy: "健康",
 			running: "执行中…",
 			done: "退出码",
 			monitorFailed: "状态读取失败",
 			busy: "上一个命令尚未结束。",
-			unloadConfirm: "卸载会先还原内核 hook，再移除模块。继续？",
-			stopAllConfirm: "将按依赖逆序卸载全部模块，并逐项校验内核无告警。继续？",
+			stopConfirm: "停止该服务会先还原内核 hook，再移除模块。继续？",
+			restartConfirm: "重启会先停止再重新加载该服务。继续？",
 			noBridge: "命令未执行：KSU WebUI 桥不可用。",
 			cancel: "取消",
 			confirmAction: "继续",
@@ -69,36 +84,46 @@
 			bridgeChecking: "Checking the KSU WebUI bridge…",
 			bridgeOk: "KSU WebUI bridge available; commands run through dnskctl as root",
 			bridgeMissing: "KSU WebUI bridge unavailable (window.ksu.exec is missing). Every action is disabled and this page shows no fabricated result.",
-			kpiHeading: "Overview",
-			kpiLoaded: "Loaded",
-			kpiTotal: "Modules",
-			kpiUnloadable: "Safely unloadable",
-			actionsTitle: "All modules",
-			startAll: "Start all",
-			stopAll: "Stop all",
+			overviewTitle: "Overview",
+			kernelLabel: "Kernel",
+			loadedLabel: "Loaded services",
+			healthyLabel: "Healthy services",
+			coreStatusTitle: "Core status details",
+			servicesTitle: "Services",
+			diagTitle: "Diagnostics and logs",
+			diagHint: "The Logs action on each service card shows only that service's events.",
+			navHome: "Overview",
+			navServices: "Services",
+			navDiag: "Diagnostics",
 			refresh: "Refresh",
-			modulesTitle: "Module status",
-			diagTitle: "Diagnostics",
-			emptyModules: "No module state has been read yet.",
-			outputTitle: "Output",
+			emptyModules: "No service state has been read yet.",
+			outputTitle: "Result",
 			close: "Close",
 			btnCap: "Capabilities",
 			btnProbe: "Probe",
-			btnDoctor: "Doctor",
-			btnLogs: "Logs",
+			btnDoctor: "Crash doctor",
+			btnLogs: "All logs",
 			absent: "Not loaded",
-			unloadable: "Unloadable",
-			locked: "Needs reboot",
-			load: "Load",
-			unload: "Unload",
+			loaded: "Loaded",
+			ready: "Healthy",
+			referenced: "Referenced",
+			stopped: "Stopped",
+			start: "Start",
+			stop: "Stop",
+			restart: "Restart",
+			reload: "Reload",
+			logs: "Logs",
 			refcnt: "refs",
 			holders: "held by",
+			deps: "depends on",
+			dependants: "required by",
+			healthy: "Healthy",
 			running: "running…",
 			done: "exit",
 			monitorFailed: "Could not read state",
 			busy: "The previous command is still running.",
-			unloadConfirm: "Unloading restores kernel hooks first, then removes the module. Continue?",
-			stopAllConfirm: "This unloads every module in reverse dependency order and checks the kernel for alarms. Continue?",
+			stopConfirm: "Stopping restores kernel hooks first, then removes the module. Continue?",
+			restartConfirm: "Restart stops the service and loads it again. Continue?",
 			noBridge: "Command not executed: the KSU WebUI bridge is unavailable.",
 			cancel: "Cancel",
 			confirmAction: "Continue",
@@ -111,28 +136,33 @@
 	var runStarted = false;
 	var pollTimer = null;
 	var lastState = null;
+	var expanded = {};
+
+	function byId(id) {
+		return document.getElementById(id);
+	}
 
 	var el = {
-		out: document.getElementById("out"),
-		outMeta: document.getElementById("out-meta"),
-		bridge: document.getElementById("bridge"),
-		list: document.getElementById("module-list"),
-		empty: document.getElementById("module-empty"),
-		kmi: document.getElementById("kmi-line"),
-		kpiLoaded: document.getElementById("kpi-loaded"),
-		kpiTotal: document.getElementById("kpi-total"),
-		kpiUnloadable: document.getElementById("kpi-unloadable"),
-		sheet: document.getElementById("sheet"),
-		backdrop: document.getElementById("sheet-backdrop"),
-		close: document.getElementById("sheet-close"),
-		startAll: document.getElementById("start-all"),
-		stopAll: document.getElementById("stop-all"),
-		refresh: document.getElementById("refresh"),
-		confirm: document.getElementById("confirm"),
-		confirmBackdrop: document.getElementById("confirm-backdrop"),
-		confirmText: document.getElementById("confirm-text"),
-		confirmOk: document.getElementById("confirm-ok"),
-		confirmCancel: document.getElementById("confirm-cancel")
+		out: byId("out"),
+		outMeta: byId("out-meta"),
+		bridge: byId("bridge"),
+		list: byId("module-list"),
+		empty: byId("module-empty"),
+		kmi: byId("kmi-line"),
+		homeKernel: byId("home-kernel"),
+		kpiLoaded: byId("kpi-loaded"),
+		kpiHealthy: byId("kpi-healthy"),
+		coreStatus: byId("home-core-status"),
+		loaderLine: byId("loader-line"),
+		sheet: byId("sheet"),
+		backdrop: byId("sheet-backdrop"),
+		close: byId("sheet-close"),
+		refresh: byId("refresh"),
+		confirm: byId("confirm"),
+		confirmBackdrop: byId("confirm-backdrop"),
+		confirmText: byId("confirm-text"),
+		confirmOk: byId("confirm-ok"),
+		confirmCancel: byId("confirm-cancel")
 	};
 
 	function t(key) {
@@ -154,12 +184,6 @@
 
 	var callbackSeq = 0;
 
-	/*
-	 * exec runs `command` through the manager and resolves with the real
-	 * {errno, stdout, stderr}.  The manager reports results by invoking a
-	 * global function whose name we hand it, so the promise is settled from
-	 * that callback (or rejected on a timeout if the bridge never answers).
-	 */
 	function exec(command, options) {
 		return new Promise(function (resolve, reject) {
 			var api = bridge();
@@ -201,7 +225,6 @@
 				return;
 			}
 
-			/* A silent bridge must not leave the UI stuck on "running". */
 			setTimeout(function () {
 				if (settled) {
 					return;
@@ -230,11 +253,9 @@
 
 	function syncControls() {
 		var ok = hasBridge() && !busy;
-		[el.startAll, el.stopAll, el.refresh].forEach(function (node) {
-			if (node) {
-				node.disabled = !ok;
-			}
-		});
+		if (el.refresh) {
+			el.refresh.disabled = !ok;
+		}
 		Array.prototype.forEach.call(
 			document.querySelectorAll("[data-cmd]"),
 			function (node) {
@@ -244,13 +265,7 @@
 		renderList(lastState);
 	}
 
-	/* ---------------- in-page confirm ----------------
-	 *
-	 * window.confirm() is unreliable inside an Android WebView: unless the host
-	 * activity implements onJsConfirm the dialog never appears and the call
-	 * returns false, which would make the button look dead.  Both destructive
-	 * actions therefore ask through the page itself.
-	 */
+	/* ---------------- in-page confirm ---------------- */
 
 	var confirmState = null;
 
@@ -355,27 +370,27 @@
 		}
 	}
 
-	function moduleState(state, name) {
-		if (!state || !state.modules || !state.modules[name]) {
+	function serviceState(state, name) {
+		if (!state) {
 			return null;
 		}
-		return state.modules[name];
-	}
-
-	/* A module can be dropped by rmmod only when nothing else references it
-	 * and no live namespace keeps calling into it. */
-	function isUnloadable(entry) {
-		if (!entry || entry.state !== "loaded") {
-			return false;
+		if (state.services && state.services[name]) {
+			return state.services[name];
 		}
-		var refs = String(entry.refcnt);
-		if (refs === "-" || refs === "") {
-			return false;
+		if (state.modules && state.modules[name]) {
+			var raw = state.modules[name];
+			var loaded = raw.state === "loaded";
+			var healthy = loaded && String(raw.refcnt) === "0" && !raw.holders;
+			return {
+				state: raw.state,
+				health: loaded ? (healthy ? "ready" : "referenced") : "stopped",
+				refcnt: raw.refcnt,
+				holders: raw.holders,
+				deps: DEPS[name] || [],
+				dependants: []
+			};
 		}
-		if (Number(refs) !== 0) {
-			return false;
-		}
-		return !entry.holders;
+		return null;
 	}
 
 	function renderList(state) {
@@ -387,7 +402,7 @@
 		}
 		var any = false;
 		MODULES.forEach(function (name) {
-			var entry = moduleState(state, name);
+			var entry = serviceState(state, name);
 			if (!entry) {
 				return;
 			}
@@ -399,13 +414,22 @@
 		}
 	}
 
+	function makeButton(label, className, disabled, handler) {
+		var button = document.createElement("button");
+		button.type = "button";
+		button.className = className;
+		button.textContent = label;
+		button.disabled = disabled;
+		button.addEventListener("click", handler);
+		return button;
+	}
+
 	function buildRow(name, entry) {
 		var li = document.createElement("li");
 		li.className = "module-item";
 
 		var main = document.createElement("div");
 		main.className = "module-main";
-
 		var title = document.createElement("div");
 		title.className = "module-name";
 		var code = document.createElement("code");
@@ -419,28 +443,61 @@
 		meta.textContent = metaText(entry);
 		main.appendChild(meta);
 
+		var expandBtn = makeButton(
+			expanded[name] ? "−" : "+", "icon-btn", false,
+			function () {
+				expanded[name] = !expanded[name];
+				renderList(lastState);
+			}
+		);
+		expandBtn.setAttribute("aria-label",
+			(expanded[name] ? "collapse " : "expand ") + name);
+		title.appendChild(expandBtn);
 		li.appendChild(main);
 
-		var action = document.createElement("button");
-		action.type = "button";
-		action.className = "module-action";
+		if (expanded[name]) {
+			var details = document.createElement("pre");
+			details.className = "service-details";
+			details.textContent =
+				t("health") + ": " + (entry.health || "?") + "\n" +
+				t("refcnt") + ": " + (entry.refcnt == null ? "-" : entry.refcnt) + "\n" +
+				t("holders") + ": " + ((entry.holders || "").replace(/\s+$/, "") || "-") + "\n" +
+				t("deps") + ": " + ((entry.deps || []).join(", ") || "-") + "\n" +
+				t("dependants") + ": " + ((entry.dependants || []).join(", ") || "-");
+			li.appendChild(details);
+		}
+
+		var actions = document.createElement("div");
+		actions.className = "module-actions";
+		var disabled = busy || !hasBridge();
 		var loaded = entry.state === "loaded";
-		action.textContent = loaded ? t("unload") : t("load");
-		/* A pinned module is still offered: dnskctl refuses with the real
-		 * reason instead of the UI silently hiding the action. */
-		action.disabled = busy || !hasBridge();
-		action.addEventListener("click", function () {
-			if (!loaded) {
-				run(TOOL + " load " + name, { cwd: MODDIR }).then(refreshState);
-				return;
-			}
-			askConfirm(t("unloadConfirm")).then(function (ok) {
-				if (ok) {
-					run(TOOL + " unload " + name, { cwd: MODDIR }).then(refreshState);
-				}
-			});
-		});
-		li.appendChild(action);
+		if (!loaded) {
+			actions.appendChild(makeButton(t("start"), "module-action", disabled, function () {
+				run(TOOL + " start " + name, { cwd: MODDIR }).then(refreshState);
+			}));
+		} else {
+			actions.appendChild(makeButton(t("stop"), "module-action", disabled, function () {
+				askConfirm(t("stopConfirm")).then(function (ok) {
+					if (ok) {
+						run(TOOL + " stop " + name, { cwd: MODDIR }).then(refreshState);
+					}
+				});
+			}));
+			actions.appendChild(makeButton(t("restart"), "module-action", disabled, function () {
+				askConfirm(t("restartConfirm")).then(function (ok) {
+					if (ok) {
+						run(TOOL + " restart " + name, { cwd: MODDIR }).then(refreshState);
+					}
+				});
+			}));
+			actions.appendChild(makeButton(t("reload"), "module-action", disabled, function () {
+				run(TOOL + " reload " + name, { cwd: MODDIR }).then(refreshState);
+			}));
+		}
+		actions.appendChild(makeButton(t("logs"), "module-action", disabled, function () {
+			run(TOOL + " logs " + name + " 100", { cwd: MODDIR });
+		}));
+		li.appendChild(actions);
 		return li;
 	}
 
@@ -451,13 +508,8 @@
 			span.textContent = t("absent");
 			return span;
 		}
-		if (isUnloadable(entry)) {
-			span.className = "badge badge-ok";
-			span.textContent = t("unloadable");
-			return span;
-		}
-		span.className = "badge badge-lock";
-		span.textContent = t("locked");
+		span.className = entry.health === "ready" ? "badge badge-ok" : "badge badge-lock";
+		span.textContent = entry.health === "ready" ? t("ready") : t("referenced");
 		return span;
 	}
 
@@ -468,6 +520,9 @@
 		}
 		if (entry.holders) {
 			bits.push(t("holders") + " " + entry.holders.replace(/\s+$/, ""));
+		}
+		if (entry.deps && entry.deps.length) {
+			bits.push(t("deps") + " " + entry.deps.join(","));
 		}
 		return bits.join(" · ");
 	}
@@ -492,25 +547,35 @@
 	function applyState(state) {
 		var total = 0;
 		var loaded = 0;
-		var unloadable = 0;
+		var healthy = 0;
 		MODULES.forEach(function (name) {
-			var entry = moduleState(state, name);
+			var entry = serviceState(state, name);
 			if (!entry) {
 				return;
 			}
 			total += 1;
 			if (entry.state === "loaded") {
 				loaded += 1;
-				if (isUnloadable(entry)) {
-					unloadable += 1;
+				if (entry.health === "ready") {
+					healthy += 1;
 				}
 			}
 		});
-		el.kpiLoaded.textContent = String(loaded);
-		el.kpiTotal.textContent = String(total);
-		el.kpiUnloadable.textContent = String(unloadable);
-		el.kmi.textContent = (state.kmi || "—") +
-			(state.core_loaded ? " · core" : "");
+		el.kpiLoaded.textContent = loaded + "/" + total;
+		el.kpiHealthy.textContent = String(healthy);
+		var release = state.release || "";
+		var kmi = state.kmi || "—";
+		if (el.homeKernel) {
+			el.homeKernel.textContent = release ? (kmi + " · " + release) : kmi;
+		}
+		el.kmi.textContent = kmi + (state.core_loaded ? " · core" : "");
+		if (el.coreStatus) {
+			el.coreStatus.textContent = state.core_status || "—";
+		}
+		if (el.loaderLine && state.loader) {
+			el.loaderLine.textContent = "loader: " + (state.loader.name || "?") +
+				" (" + (state.loader.source || "?") + ")";
+		}
 		renderList(state);
 	}
 
@@ -521,6 +586,21 @@
 		pollTimer = window.setTimeout(function () {
 			refreshState().then(schedulePoll, schedulePoll);
 		}, POLL_MS);
+	}
+
+	/* ---------------- navigation ---------------- */
+
+	function showPage(page) {
+		["home", "services", "diag"].forEach(function (name) {
+			var section = byId("page-" + name);
+			if (section) {
+				section.hidden = name !== page;
+			}
+			var nav = byId("nav-" + name);
+			if (nav) {
+				nav.setAttribute("aria-selected", name === page ? "true" : "false");
+			}
+		});
 	}
 
 	/* ---------------- language ---------------- */
@@ -579,6 +659,15 @@
 	);
 
 	Array.prototype.forEach.call(
+		document.querySelectorAll("[data-page]"),
+		function (btn) {
+			btn.addEventListener("click", function () {
+				showPage(btn.getAttribute("data-page"));
+			});
+		}
+	);
+
+	Array.prototype.forEach.call(
 		document.querySelectorAll("[data-cmd]"),
 		function (btn) {
 			btn.addEventListener("click", function () {
@@ -586,24 +675,6 @@
 			});
 		}
 	);
-
-	if (el.startAll) {
-		el.startAll.addEventListener("click", function () {
-			run(TOOL + " start-all", { cwd: MODDIR })
-				.then(refreshState);
-		});
-	}
-
-	if (el.stopAll) {
-		el.stopAll.addEventListener("click", function () {
-			askConfirm(t("stopAllConfirm")).then(function (ok) {
-				if (ok) {
-					run(TOOL + " stop-all", { cwd: MODDIR })
-						.then(refreshState);
-				}
-			});
-		});
-	}
 
 	if (el.refresh) {
 		el.refresh.addEventListener("click", function () {
@@ -627,8 +698,6 @@
 			settleConfirm(false);
 		});
 	}
-	/* A stray tap outside the dialog cancels instead of silently proceeding:
-	 * destructive actions must never start from an accidental touch. */
 	if (el.confirmBackdrop) {
 		el.confirmBackdrop.addEventListener("click", function () {
 			settleConfirm(false);
@@ -659,6 +728,7 @@
 			"zh" : "en";
 	}
 	applyLang(lang);
+	showPage("home");
 	closeSheet();
 	refreshState().then(schedulePoll, schedulePoll);
 })();

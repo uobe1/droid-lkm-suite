@@ -14,11 +14,20 @@
 东西都不再指向随模块释放的内存**.验收至少三项: `rmmod` 成功, `lsmod`/sysfs
 清洁, 原生态行为恢复 (PID/USER_NS 不再可创建, tmpfs 重新拒绝 `user.*`).
 
-## 当前限制: 没有真实热卸载路径
+## 当前能力: init user namespace 任务不再停留在模块 text
 
-在途守卫只让有调用仍在模块 text 时 `rmmod` 返回 `EAGAIN`; 它阻止释放仍被使用的模块代码, 不提供活动系统上的卸载收敛.
-真机上阻塞在受守卫的 userns unix/netlink 接收 hook 内的常驻系统线程会持续持有模块引用和 `ds_ns_inflight`, 使 `rmmod` 停在 `EAGAIN`, `module_exit` 不运行.
-QEMU 并发门控在测试负载停止后卸载, 没有等价于真机常驻系统服务的线程, 不能证明真机热卸载或热重载.
+`dnsk_ns` 的阻塞型 socket hook (`netlink_recvmsg`、`__scm_send`、`unix_dgram_recvmsg`、
+`unix_seqpacket_recvmsg`、`__unix_dgram_recvmsg`、`unix_stream_read_generic`) 在入口使用
+持久可执行内存中的分发器: 当 `current->cred->user_ns == &init_user_ns` 时, 直接尾跳到同一
+持久块内重定位的原生序言, 不建立模块栈帧、不取模块引用、也不计 `ds_ns_inflight`; 该持久块在
+卸载时只退役不释放, 因此阻塞中的普通 init user namespace 任务不阻碍 `rmmod dnsk_ns`.
+非 init user namespace 的调用仍进入受守卫的模块替换体, quiesce 后新入口失败关闭, 在途调用
+离开前 drain 不会释放模块代码或 origin 跳板.
+
+QEMU 并发门控在 `rmmod dnsk_ns` 期间保持一个 init user namespace 阻塞读进程 (unix 与 netlink
+socket) 存活, 并要求卸载保留该进程: 缺少上述直通时门控停在 `EAGAIN` 判红.
+
+热重载仍需在真机上用常驻系统服务与并发负载复验; 缺少该证据时 E5 不标记为已验证.
 
 ## 先审计: 谁把模块 pin 住了
 
@@ -138,7 +147,8 @@ trampoline 提供在途门控
    返回路径都执行 `ds_ns_leave()`. 有在途调用时模块 refcount > 0, 裸 `rmmod`
    直接 `EAGAIN`, 不可能进入 `module_exit()`; 开始 quiesce 后新入口被拒绝并返回
    调用方给定的 fail-closed 值. 旧式成对 `ds_ns_enter()/ds_ns_leave()` 仍保留在
-   既有替换体中;
+   既有替换体中. 阻塞型 socket 入口的 init user namespace 路径在模块体之前经持久
+   分发器尾跳到原生序言, 不进入该计数也不持有模块引用;
 2. 必须执行、不能拒绝的路径使用 `DS_GUARD_HOLD()`(或旧式的成对
    `ds_ns_hold()/ds_ns_unhold()`): 只计数不拒绝也不取模块引用, 覆盖 RCU/workqueue
    回调、refcount 与 namespace 释放、`do_exit`、`exec_task_namespaces`、强制
